@@ -26,7 +26,7 @@ else
 fi
 ```
 
-Stop if the backup already existed or the read failed. Verify the backup independently and preserve it before proceeding. Never overwrite an existing backup. Review sdkconfig.defaults for your hardware. Only flash in the controlled setup. On reset the receiver starts listening.
+Stop if the backup already existed or the read failed. Verify the backup independently and preserve it before proceeding. Never overwrite an existing backup. Review sdkconfig.defaults for your hardware. The receiver starts listening on reset. Its wireless link is unencrypted and unauthenticated.
 
 ```sh
 idf.py -p "$DS3_PORT" flash
@@ -40,7 +40,7 @@ Unplug the DS3, lay it flat and press PS. Leave it still for about three seconds
 
 ## Diagnostics
 
-While the pad is off, use `tools/board.py status` with the helper Python environment. The serial port disappears during play because USB OTG and Serial/JTAG share a PHY. Use `pause` to enter maintenance, then `test` for ten seconds of simulated right-stick motion without RF. Use `arm` to leave maintenance. Keep the receiver unplugged outside the controlled environment.
+While the pad is off, use `tools/board.py status` with the helper Python environment. The serial port disappears during play because USB OTG and Serial/JTAG share a PHY. Use `pause` to enter maintenance, then `test` for ten seconds of simulated right-stick motion without RF. Use `arm` to leave maintenance.
 
 * Run `.venv/bin/python tools/latency.py .local/timing.csv` while playing with one bridge attached. This records the time between completed wireless input reassembly and USB transfer completion on the receiver. It excludes controller sampling, radio reception, OS and game processing, and display delay. The recorder needs firmware with features D5 and D6.
 * Add `--radio --count 1024` to include D7 and D8. On the tested DS3, changed controls reached USB in 0.874 ms at the median from the first radio slot. Motion and battery still need the second packet. See [measurements and limitations](../RESEARCH.md) for the packet timing, missing-sample rules and comparison with full reports.

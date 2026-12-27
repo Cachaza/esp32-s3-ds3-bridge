@@ -1,34 +1,32 @@
-# ESP32-S3 DualShock 3 Receiver
+# DualShock 3 wireless receiver for ESP32-S3
 
-**A wireless USB receiver for a PS3 controller using only the ESP32-S3’s built-in radio.** The DualShock 3 uses Bluetooth Classic. The S3 officially supports Bluetooth LE.
+**Bring your PS3 controller back into the game.** One ESP32-S3 gives your DualShock 3 a wireless USB receiver with automatic reconnect, analog triggers and rumble on Mac.
 
-I reused the receiver from my [ExpressLRS project](https://github.com/Cachaza/esp32-s3-elrs-tx). I plug the board into my Mac, press PS on the controller and macOS sees a USB DualShock 4. With the Shooter profile I can hold L2 and turn the pad to aim left and right.
+[**Build your receiver**](docs/setup.md) · [**Get S3 Studio**](https://github.com/Cachaza/s3-studio/releases/tag/v0.1.0) · [Compatibility](#compatibility) · [How the radio works](#how-the-radio-works)
 
-[h0m3us3r](https://www.reddit.com/r/esp32/comments/1wq37xz/got_raw_iq_streaming_out_of_an_esp32s3_at_80_mss/) showed how to capture raw I/Q samples from the S3’s radio in [eSpDR](https://github.com/h0m3us3r/eSpDR). [ESPARGOS](https://espargos.net/espsdr/) independently developed ESP-SDR and credits them with the first public disclosure on this chip. [yu1745](https://github.com/yu1745/esp32s3-classic-bt) got Bluetooth Classic Basic Rate working in software. I used that implementation to talk to a DualShock 3.
+I took the receiver from my [ExpressLRS project](https://github.com/Cachaza/esp32-s3-elrs-tx) and plugged it into my Apple Silicon Mac. Now I press **PS** on a PS3 controller and the Mac thinks I’ve plugged in a PS4 controller.
 
-[Build and pair](docs/setup.md) · [S3 Studio](https://github.com/Cachaza/s3-studio) · [Radio notes](RESEARCH.md) · [Timing captures](docs/evidence/) · [First release](https://github.com/Cachaza/esp32-s3-ds3-bridge/releases/tag/v0.1.0)
+The surprise is that the ESP32-S3 can [speak Bluetooth Classic in software](#how-the-radio-works) using its built-in radio. No extra radio module, controller modifications or background app.
 
-> **Bench experiment.** Use your own hardware in controlled RF conditions. The link has no authentication or encryption. It can answer a page before checking the controller address. Pairing replaces the DS3’s previous host. The [setup tool](tools/pair.py) backs it up and can restore it. The prototype uses Sony’s USB IDs (054c:09cc) for driver matching. I have no allocation for those IDs or RF certification. Both need resolving before distributing hardware or firmware images.
+## Get connected
 
-## Gyro aiming
+You need a DualShock 3, an ESP32-S3 with a native USB data port and a USB data cable for each. You’ll build the [v0.1.0 firmware](https://github.com/Cachaza/esp32-s3-ds3-bridge/releases/tag/v0.1.0) from source with ESP-IDF.
 
-With L2 held and the right stick inside its deadzone, I turned the controller left and right. The [horizontal stick output](https://github.com/Cachaza/s3-studio/blob/main/docs/results.log) went from 0 to 255, the full range.
+1. **Build and pair once.** Follow the [setup guide](docs/setup.md) to back up the board, read your pad’s calibration and flash the firmware. Pairing changes the host saved on the pad. The helper backs up the old one so you can restore it later.
+2. **Unplug the pad and press PS.** Leave it still for about three seconds for motion calibration. Launch your game when the controller connects.
+3. **Hold PS to power off.** When the lights go out, the gamepad disappears from the Mac and frees up the player slot. Next time, just press PS.
 
-The DS3 already has a [single-axis gyro](https://github.com/nefarius/DsHidMini/blob/master/docs/MOTION.md). Hold the pad level and it measures how fast you turn left or right. The [receiver](main/profile.h) adds that movement to the right stick. Games that aim with the stick don’t need native gyro support. You still use your thumb for up and down. I’ve checked the output on the bench. How it feels in a shooter is still an open question.
+BOOT pauses or resumes listening. Keep the paired build and backup files private.
 
-In [S3 Studio](https://github.com/Cachaza/s3-studio), choose **Shooter → Motion** to adjust sensitivity, invert the direction or leave aiming on without L2. **Standard** leaves it off. Once applied, the mapping runs on the S3 with Studio closed.
+## Same controller, different games
 
-## Try it
+With [S3 Studio](https://github.com/Cachaza/s3-studio), a light squeeze of R2 can fire a shot in one game and give you just a little throttle in another. Tune stick response, remap buttons and adjust rumble. Horizontal gyro aiming is optional.
 
-Use the S3’s native USB data port. The [setup guide](docs/setup.md) covers ESP-IDF, backing up the board, identifying the DS3 by USB, building the receiver and restoring the original pairing. The manual build includes your controller address and calibration. The v0.1.0 release is source only. Keep the build and pairing files private.
+Apply a profile, close Studio and play. The S3 handles the controls and saves your settings when you turn the pad off.
 
-Once paired, unplug the controller, press PS and leave it still for about three seconds for gyro calibration. BOOT pauses or resumes listening. The receiver waits for a live controller before it takes a player slot.
+## Compatibility
 
-The v0.1.0 app image on my board was 278,944 bytes. The build targets 2 MiB of flash with PSRAM disabled. I haven’t tested a physical 2 MiB board.
-
-## What I tested
-
-I used one DS3, an ESP32-S3 with 16 MiB of flash and a Mac running macOS 26.6. I got full travel on both sticks and triggers, the D-pad and Cross through [Apple’s Game Controller framework](docs/evidence/native-check.log). Both motors work. I also recorded acceleration on three axes and rotation on one. Games can show PS4 prompts. There’s no touchpad.
+I tested one DualShock 3 on an Apple Silicon Mac running macOS 26.6. [Apple’s Game Controller framework](docs/evidence/native-check.log) picked up both sticks, analog triggers, the D-pad and Cross. I also tested both rumble motors, acceleration and rotation. Games may show PS4 button prompts. The DS3 has no touchpad.
 
 | Host | Result |
 | --- | --- |
@@ -36,15 +34,28 @@ I used one DS3, an ESP32-S3 with 16 MiB of flash and a Mac running macOS 26.6. I
 | Windows through CrossOver | DirectInput read Cross and both horizontal axes from 0 to 65,535. No XInput emulation. |
 | Linux 6.12 arm64 in QEMU | Replayed USB reports through hid-playstation. evdev read stick motion and sent a force feedback report. |
 
-I still need tests with the receiver plugged into native Windows and Linux machines. The [host tests](docs/setup.md#diagnostics) explain what to check.
+Native Windows and Linux USB testing is still open. [Here’s how to try it](docs/setup.md#diagnostics).
+
+## How the radio works
+
+The S3 officially supports Bluetooth LE. To receive Bluetooth Classic, the firmware processes the raw radio signal itself.
+
+[h0m3us3r’s original demo](https://www.reddit.com/r/esp32/comments/1wq37xz/got_raw_iq_streaming_out_of_an_esp32s3_at_80_mss/) showed how to read raw I/Q samples from the S3’s radio. [ESPARGOS](https://espargos.net/espsdr/) credits h0m3us3r with the first public disclosure on this chip and independently developed ESP-SDR. [yu1745](https://github.com/yu1745/esp32s3-classic-bt) used that capability to implement Bluetooth Basic Rate in software.
+
+I replaced the serial demo with a [DS3 HID host](link/hid_host.c) and connected it to [TinyUSB](main/usb.c). The S3 processes the radio samples on the board. The Mac gets ordinary USB gamepad reports. [Radio research and measurements](RESEARCH.md) · [Original eSpDR project](https://github.com/h0m3us3r/eSpDR)
 
 ## Latency while playing
 
-The first time I measured the receiver, I started the timer after it had assembled the whole report. That missed the longest wait. On my DS3 the two packets of each report arrived **11.25 ms apart** at the median.
+Why wait for the battery level before telling a game you pressed Cross?
 
-Both sticks, both triggers and the buttons fit in the first packet. The v0.1.0 firmware passes changed controls to USB as soon as that packet checks out. The second packet carries **fresh gyro data**, acceleration and battery status. Until it arrives, the receiver uses the previous motion reading. Only complete reports keep the link alive. After 100 ms without one, the receiver releases the controls.
+My DS3 splits each report into two packets, typically **11.25 ms apart**. Both sticks, both triggers and the buttons fit in the first one. The receiver forwards changes as soon as that packet checks out. Fresh gyro data, acceleration and battery status arrive in the second.
 
 [![One measured input reached USB after 0.874 ms. The full report with motion followed at 11.870 ms.](docs/bridge.svg)](docs/evidence/slot-final.csv#L903)
+
+Across [703 changes](docs/evidence/slot-final-host.log), the median from the first radio slot to USB completion was **0.874 ms**. My pad sent fresh reports roughly every **22.5 ms**. Controller sampling, the game and the display all add time beyond the receiver measurement.
+
+<details>
+<summary>Timing captures and test conditions</summary>
 
 | First radio slot to USB completion | Median | 95th percentile |
 | --- | ---: | ---: |
@@ -52,15 +63,19 @@ Both sticks, both triggers and the buttons fit in the first packet. The v0.1.0 f
 | [Changed controls](docs/evidence/slot-final.log), pad moving | 0.874 ms | 1.368 ms |
 | Full reports in the same moving run | 12.122 ms | 13.111 ms |
 
-I recorded 1,024 complete reports per run. In the second run, [all 703 changes](docs/evidence/slot-final-host.log) reached USB before the next fragment. That includes small stick drift. The controller still sent a new report about every **22.5 ms**. These measurements exclude time waiting for the controller to sample a button, the game and the display.
+Each run covered 1,024 complete reports. All 703 early changes in the moving run reached USB before the next fragment, including small stick movements from drift. The receiver keeps the previous motion values until the next complete report. After 100 ms without a complete report, it releases the controls.
 
 The moving run had 79 radio rejections versus 23 at rest. Neither recorded a late reply. I need matched tests to separate movement and radio conditions from the firmware change. [Measurement details](RESEARCH.md#earlier-delivery-for-buttons-sticks-and-triggers)
 
-## How it works
+[Raw timing captures](docs/evidence/)
 
-The [software radio](https://github.com/yu1745/esp32s3-classic-bt) handles the Bluetooth link. I replaced its serial profile with a [DS3 HID host](link/hid_host.c) and connected it to [TinyUSB](main/usb.c). The S3 runs the whole path for one paired controller. The Mac only handles USB. When the pad disconnects, the USB gamepad disappears and the board listens for the next press of PS.
+</details>
 
-The firmware runs in C. Python prepares the radio component, pairs the pad and records diagnostics. The optional profile editor runs in Rust.
+## Hardware and radio notes
+
+The v0.1.0 app image was 278,944 bytes. The target is 2 MiB of flash with PSRAM disabled. I tested a 16 MiB board. A physical 2 MiB board remains untested.
+
+This prototype uses Sony’s USB IDs (054c:09cc) for driver matching. It has no USB ID allocation or RF certification. The wireless link has no authentication or encryption and can answer a connection request before checking the controller address. [Technical limitations](RESEARCH.md#bench-limits)
 
 ## Contributing
 
