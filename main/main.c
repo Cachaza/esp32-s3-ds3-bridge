@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include <stdio.h>
+#include "classic_spp.h"
+#include "freertos/task.h"
+#include "esp_timer.h"
+#include "esp_system.h"
+#include "esp_attr.h"
+#include "driver/gpio.h"
+#include "hal/temperature_sensor_ll.h"
+#include "pad.h"
+#include "controls.h"
+#include "motion.h"
+#include "trace.h"
+#include "settings.h"
+
+extern int16_t phy_get_tsens_value(void);
+void probe(void);
+void usb_start(void);
+void usb_stop(void);
+void usb_update(pad_t,const motion_t *,int64_t,const uint32_t *);
+uint32_t trace[TRACE_COUNT];
+
+// Software stop returns to the console. Reset or power cycling always arms
+// the receiver. A watchdog/panic must not loop through RF initialization.
+static RTC_NOINIT_ATTR uint32_t pause_on_restart;
+enum { MAINTENANCE=0x4453334d, LINK_LOSS_US=2500000, NEUTRAL_US=100000 };
+static uint8_t addr[6];
+
+static int command(bool listening) {
+    int c=getchar();
+    if (c==EOF) clearerr(stdin);
+    if (c=='?') printf("DS3 %02x:%02x:%02x:%02x:%02x:%02x\n",addr[0],addr[1],addr[2],addr[3],addr[4],addr[5]);
+    if (c=='S') printf("DS3 mode=%s reset=%d scans=%lu temp10=%ld\n",
+                       listening ? "listening" : "maintenance",esp_reset_reason(),
+                       (unsigned long)GET(SCANS),(long)GET(TEMP10));
+    return c;
+}
+
+static void restart(bool pause) {
+    while (!gpio_get_level(GPIO_NUM_0)) vTaskDelay(1);
+    pause_on_restart=pause ? MAINTENANCE : 0;
+    esp_restart();
+}
+
+// Coalesce USB effects at the measured DS3 report cadence. Refresh finite
+// motor commands until stopped, at most one supervision interval without
+// host updates. A fresh zero command takes priority over refresh.
+static void feedback(int64_t now,bool live,const profile_t *profile) {
+    static uint32_t seen, sent;
+    static int64_t updated, refresh;
+    uint32_t version=GET(MOTOR_WRITES);
+    if (version!=seen) { seen=version; updated=now; }
+    uint32_t desired=live && now-updated<LINK_LOSS_US ? tune_motors(GET(MOTOR_VALUE),profile) : 0;
+    if (desired!=sent || (desired && now>=refresh)) {
+        SET(MOTOR_PENDING,0x10000u | desired);
+        sent=desired;
+        refresh=now+NEUTRAL_US;
+    }
+}
+
+static void session(bool usb,bool rf,bool automatic) {
+    if (rf) {
+        classic_spp_config_t c=CLASSIC_SPP_CONFIG_DEFAULT();
+        c.device_name="S3 DS3";
+        c.class_of_device=0x0104;
+        c.discoverable=false;
+        c.tx_power=0;
+        c.rx_buffer_size=1024;
+        c.tx_buffer_size=256;
+        if (classic_spp_start(&c)!=ESP_OK) restart(true);
+    }
+    bool mounted=false;
+    int64_t start=esp_timer_get_time(), next=start, fresh=0;
+    pad_t pad=NEUTRAL, out=NEUTRAL;
+    uint8_t battery=0xff;
+    uint32_t pver=settings_version();
+    profile_t profile=settings_current();
+    motion_t motion={0};
+    gyro_t gyro={0};
+    bool released=false, pause=true, prev_live=false, dirty_out=true;
+    uint32_t controls_at=0;
+    bool early=false;
+    int64_t first=0;
+    int64_t last_down=start;
+    for (;;) {
+        uint8_t r[DS3_BYTES];
+        int got=0;
+        TickType_t tick=0;
+        if (rf) {
+            // Wake immediately when a controls or complete entry arrives from
+            // the radio core, bounded to one tick for USB retries,
+            // button handling and link supervision at the original 1 kHz.
+            tick=xTaskGetTickCount();
+            got=classic_spp_read(r,sizeof(r),1);
+        }
+        int64_t now=esp_timer_get_time();
+        if (!automatic && now-start >= (rf?30000000:10000000)) break;
+        if (!gpio_get_level(GPIO_NUM_0)) {
+            if (released) break;
+            last_down=now;
+        } else if (now-last_down>=50000) released=true;
+        if (automatic && !mounted && command(true)=='M') break;
+        bool live=false;
+        uint32_t ver=settings_version();
+        if (ver!=pver) {
+            pver=ver;
+            profile=settings_current();
+            dirty_out=true;
+        }
+        if (rf) {
+            if (got==sizeof(r)) {
+                do {
+                    if (r[0]==CONTROL_TAG) {
+                        // Only an established live session can use controls
+                        // early. Keep the last complete motion and battery.
+                        if (mounted && prev_live && now-fresh<=NEUTRAL_US) {
+                            controls_at=unpack_controls(r);
+                            if (map_ds3(&pad,r,sizeof(r))) early=dirty_out=true;
+                        }
+                        continue;
+                    }
+                    if (!map_ds3(&pad,r,sizeof(r))) continue;
+                    early=false;
+                    if (!first) first=now;
+                    fresh=now;
+                    battery=r[30];
+                    motion=motion_decode(&gyro,r);
+                    for (int i=0;i<4;i++) SET(MOTION_X+i,motion.raw[i]);
+                    COUNT(MAPPED);
+                    dirty_out=true;
+                } while (classic_spp_read(r,sizeof(r),0)==sizeof(r));
+            }
+            bool connected=classic_spp_is_connected();
+            live=connected && fresh && now-fresh<=NEUTRAL_US;
+            if (!live) { early=false; pad=NEUTRAL; motion=(motion_t){0}; }
+            if (live!=prev_live) { prev_live=live; dirty_out=true; }
+            feedback(now,live,&profile);
+            if (now>=next) {
+                int temp10=10*phy_get_tsens_value()-temperature_sensor_ll_load_calib_param();
+                SET(TEMP10,temp10);
+                if (temp10>=600) break;
+                classic_spp_stats_t s={0};
+                classic_spp_get_stats(&s);
+                SET(RX,s.rx_packets); SET(TX,s.tx_packets); SET(CRC,s.crc_errors); SET(LATE,s.late_slots);
+                if (!usb) {
+                    printf("STAT");
+                    for(int i=0;i<TRACE_COUNT;i++) printf(" %lu",(unsigned long)GET(i));
+                    printf("\n");
+                }
+                next=now+250000;
+            }
+            // Keep Serial/JTAG while waiting. A powered-off controller must
+            // not occupy player one in a game or block the setup tool.
+            if (automatic && fresh && (!connected || now-fresh>=LINK_LOSS_US)) {
+                pause=false;
+                break;
+            }
+            // Wait no longer than one supervision interval for the LED.
+            if (automatic && first && !mounted && !GET(LED_READY) && now-first>=LINK_LOSS_US) {
+                pause=false;
+                break;
+            }
+        } else {
+            uint8_t rx=((now-start)/1000000)%2 ? 160 : 128;
+            if (pad.rx!=rx) { pad.rx=rx; dirty_out=true; }
+        }
+        if (mounted || (usb && (!rf || (live && GET(LED_READY))))) {
+            if (dirty_out) {
+                out=transform(pad,&profile,motion.yaw);
+                settings_sample(live,battery,gyro.zero!=0,pad,out,motion.yaw,GET(MAPPED));
+                dirty_out=false;
+            }
+            if (!mounted) { usb_start(); mounted=true; }
+            usb_update(out,&motion,now,early?&controls_at:NULL);
+        }
+        // Only sleep when no wait happened (USB-only mode or link down returning
+        // -1 immediately). Avoid double-waiting after a blocking read.
+        if (!rf || (got<0 && xTaskGetTickCount()==tick)) vTaskDelay(1);
+    }
+    if (mounted) {
+        motion=(motion_t){0};
+        usb_update(NEUTRAL,&motion,esp_timer_get_time(),NULL);
+        feedback(esp_timer_get_time(),false,&profile);
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    if (rf) classic_spp_stop();
+    if (mounted) usb_stop();
+    settings_commit();
+    restart(pause);
+}
+
+void app_main(void) {
+    setvbuf(stdin,NULL,_IONBF,0);
+    setvbuf(stdout,NULL,_IONBF,0);
+    ESP_ERROR_CHECK(classic_spp_get_address(addr));
+    gpio_set_direction(GPIO_NUM_0,GPIO_MODE_INPUT);
+    gpio_set_pull_mode(GPIO_NUM_0,GPIO_PULLUP_ONLY);
+    settings_load();
+    esp_reset_reason_t reason=esp_reset_reason();
+    bool automatic=reason==ESP_RST_POWERON || reason==ESP_RST_EXT || reason==ESP_RST_USB ||
+                   (reason==ESP_RST_SW && pause_on_restart!=MAINTENANCE);
+    pause_on_restart=0;
+    if (automatic) session(true,true,true);
+    for (;;) {
+        int c=command(false);
+        if (c=='A' || !gpio_get_level(GPIO_NUM_0)) session(true,true,true);
+        if (c=='P') { pause_on_restart=MAINTENANCE; probe(); }
+        if (c=='L' || c=='G' || c=='T') { printf("START %c\n",c); session(c!='L',c!='T',false); }
+        vTaskDelay(1);
+    }
+}

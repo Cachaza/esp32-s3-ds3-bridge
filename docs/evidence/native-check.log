@@ -1,0 +1,11 @@
+809 distinct consecutive Apple Game Controller states
+LX -1.0 1.0 distinct values 179
+LY -1.0 1.0 distinct values 170
+RX -1.0 1.0 distinct values 185
+RY -1.0 1.0 distinct values 192
+L2 0.0 1.0 distinct values 85
+R2 0.0 1.0 distinct values 93
+DX -1.0 1.0 distinct values 3
+DY -1.0 1.0 distinct values 3
+A 0.0 1.0 distinct values 2
+PASS both sticks, analog triggers, D-pad, Cross, neutral and disconnect

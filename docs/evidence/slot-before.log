@@ -1,0 +1,15 @@
+Waiting for one S3 bridge. Press PS or Ctrl-C to cancel.
+start 13 transfers/mapped/late/free/min_free/largest 5 14 0 77768 77768 34816
+end transfers/mapped/late/free/min_free/largest 1029 1038 0 77768 77768 34816
+delta transfers/mapped/late 1024 1024 0
+delta sampled RX/TX/CRC 18293 2058 23
+unobserved IDs (includes recorder gaps) 0
+wireless interval us min/p50/p95/max 18751 22500 22501 25000 n 1023
+queue us min/p50/p95/max 25 35 39 117 n 1024
+usb us min/p50/p95/max 173 456 944 951 n 1024
+total us min/p50/p95/max 217 485 980 986 n 1024
+first BR packet type and fragments {(4, 2): 1024}
+fragmentation us min/p50/p95/max 7500 11250 11251 12501 n 1024
+deferred us min/p50/p95/max 848 854 854 859 n 1024
+accepted to USB us min/p50/p95/max 1071 1339 1834 1840 n 1024
+slot to USB us min/p50/p95/max 8965 12978 13474 14728 n 1024

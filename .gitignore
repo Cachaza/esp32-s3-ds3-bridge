@@ -1,0 +1,9 @@
+.local/
+refs/
+build*/
+managed_components/
+sdkconfig
+sdkconfig.old
+.venv/
+__pycache__/
+components/classic_spp/

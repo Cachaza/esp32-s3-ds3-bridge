@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="300" viewBox="0 0 1000 300" role="img" aria-labelledby="title description">
+  <title id="title">DualShock 3 input 925 on the receiver</title>
+  <desc id="description">Controls reached USB 874 microseconds after the start of the first packet. The complete input took 11.870 milliseconds.</desc>
+  <rect width="1000" height="300" rx="16" fill="#101e2b"/>
+  <g font-family="Arial, sans-serif" fill="#f3f7fa">
+    <g font-size="21" font-weight="bold">
+      <text x="44" y="46">DualShock 3</text>
+      <text x="500" y="46" text-anchor="middle">ESP32-S3</text>
+      <text x="956" y="46" text-anchor="end">USB gamepad</text>
+    </g>
+    <path d="M197 39H426m-10 -7 10 7-10 7M575 39H792m-10 -7 10 7-10 7" fill="none" stroke="#88a4b9" stroke-width="2"/>
+    <path d="M96 105V229M316 161V229M536 161V229M756 161V229M976 161V229" stroke="#415669" stroke-dasharray="4 5"/>
+    <g font-size="18" fill="#b5c6d4"><text x="44" y="93">First packet starts</text><text x="956" y="93" text-anchor="end">Second packet brings motion and battery</text></g>
+    <path d="M96 144H921" stroke="#314d60" stroke-width="11" stroke-linecap="round"/>
+    <path d="M96 144H160" stroke="#51e0be" stroke-width="11" stroke-linecap="round"/>
+    <path d="M921 144H966" stroke="#efbc72" stroke-width="11" stroke-linecap="round"/>
+    <g stroke="#101e2b" stroke-width="3"><circle cx="160" cy="144" r="10" fill="#51e0be"/><circle cx="966" cy="144" r="10" fill="#efbc72"/></g>
+    <path d="M160 144V188H178" fill="none" stroke="#51e0be" stroke-width="2"/>
+    <path d="M966 144V188H947" fill="none" stroke="#efbc72" stroke-width="2"/>
+    <g font-size="23" font-weight="bold"><text x="190" y="196" fill="#51e0be">0.874 ms · Controls</text><text x="935" y="196" text-anchor="end" fill="#efbc72">11.870 ms · Full report</text></g>
+    <path d="M96 237H976" stroke="#526778"/>
+    <g font-size="17" text-anchor="middle" fill="#b5c6d4"><text x="96" y="268">0 ms</text><text x="316" y="268">3</text><text x="536" y="268">6</text><text x="756" y="268">9</text><text x="976" y="268">12</text></g>
+  </g>
+</svg>
