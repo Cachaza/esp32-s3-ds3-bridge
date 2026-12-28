@@ -9,6 +9,8 @@ b=components/classic_spp
 # physical radio, keeping the on-device LMP, packet decoder and HID queue.
 echo '#define CONFIG_IDF_TARGET_ESP32S3 1' > "$d/sdkconfig.h"
 echo '#define CONFIG_CLASSIC_SPP_MULTI_SLOT 1' >> "$d/sdkconfig.h"
+# The physical build lets the idle task run in radio pauses during long trials.
+echo '#define CONFIG_CLASSIC_SPP_SLEEP 1' >> "$d/sdkconfig.h"
 {
   sed -n '/^typedef struct {$/,/^} classic_spp_stats_t;/p' "$b/include/classic_spp.h" |
     sed -n '/uint32_t connections;/,/^} classic_spp_stats_t;/p' | sed '1s/^/typedef struct { /'

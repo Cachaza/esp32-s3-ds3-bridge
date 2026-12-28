@@ -253,6 +253,10 @@ static void session(bool usb,bool rf,bool automatic) {
                            (unsigned)GET(ROLE_INPUTS),(unsigned)GET(ROLE_MISSES),(unsigned)GET(ROLE_MAX_MISSES),
                            (unsigned)GET(ROLE_IDLE_SKIPS),(unsigned)GET(ROLE_SEARCHES),(unsigned)GET(ROLE_RELOCKS),
                            (int)GET(ROLE_SKEW),(int)GET(ROLE_RELOCK_SHIFT));
+                    printf("RATE auto=%u preferred=%u dm1=%u dh1=%u weak=%u saved=%u\n",
+                           (unsigned)GET(ROLE_AUTO_RATE),(unsigned)GET(ROLE_PREF),
+                           (unsigned)GET(ROLE_DM1),(unsigned)GET(ROLE_DH1),
+                           (unsigned)GET(ROLE_WEAK),(unsigned)GET(GUEST_SAVED));
                     if (GET(GUEST_MODE))
                         printf("GUEST beacons=%u polls=%u late=%u rx=%u crc=%u reports=%u invalid=%u dup=%u\n",
                             (unsigned)GET(GUEST_BEACONS),(unsigned)GET(GUEST_POLLS),(unsigned)GET(GUEST_LATE),

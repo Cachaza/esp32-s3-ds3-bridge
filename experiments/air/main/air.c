@@ -35,6 +35,7 @@ static air_link links[SCHED_LINKS];
 static unsigned count,period,lap,uap,late,syncs,silence,peak;
 static uint8_t ac[68],bits[400];
 static bool emulating,joining;
+static unsigned join_frames;
 static int64_t deadline;
 static TaskHandle_t supervisor;
 static int result;
@@ -221,9 +222,12 @@ void app_main(void) {
         used=0;
         if (!strcmp(cmd,"?")) printf("AIR idle v1\n");
         char role,tail;
-        if (sscanf(cmd,"JOIN %6x %2x%c",&lap,&uap,&tail)==2 && lap && lap<=0xffffff &&
+        bool extended=!strncmp(cmd,"LONG ",5);
+        if (sscanf(cmd,extended?"LONG %6x %2x%c":"JOIN %6x %2x%c",&lap,&uap,&tail)==2 &&
+            lap && lap<=0xffffff &&
             uap<=255 && (lap>>6)!=(BT_LAP_GIAC>>6)) {
             joining=emulating=true;
+            join_frames=extended ? GUEST_FRAMES : RUN_FRAMES;
             count=1;
             break;
         }
@@ -238,6 +242,7 @@ void app_main(void) {
     supervisor=xTaskGetCurrentTaskHandle();
     SET(COMPLETE_ONLY,1);
     deadline=esp_timer_get_time()+MAX_US;
+    if (joining) deadline+=(join_frames-RUN_FRAMES)*SCHED_FRAME_US;
     printf("AIR starting\n");
     // Match the upstream S3 radio task priority, core and stack.
     if (xTaskCreatePinnedToCore(worker,"air",8192,NULL,21,NULL,1)!=pdPASS) esp_restart();

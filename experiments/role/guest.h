@@ -9,7 +9,9 @@
 // Address 2 starts with an already configured HID interrupt channel.
 // A private one-slot clock announcement precedes actual hopping traffic.
 enum { GUEST_ADDR=2, GUEST_PERIOD=22500/(2*BT_SLOT_US),
-       GUEST_FRAMES=2000000/(2*BT_SLOT_US), // same 2 s window as the air bench
+       GUEST_ACQUIRE=2000000/(2*BT_SLOT_US), // two seconds for startup
+       GUEST_FRAMES=800*GUEST_PERIOD, // 18 s, nine air bench windows
+       GUEST_ROTATION=3, // pad, guest, restage. Divides both 9-frame halves.
        GUEST_SCAN=6016, // driver's full one-slot capture
        GUEST_MASK=0xfffffff };
 static inline size_t guest_beacon(unsigned lap,unsigned uap,uint32_t c,uint8_t *bits) {
@@ -47,6 +49,20 @@ static inline void guest_report(uint8_t raw[54],uint8_t id) {
     const uint8_t report[54]={50,0,65,0,0xa1,1,[8]=8,[11]=id,[12]=128,[13]=128,[14]=128,
                               [52]=id,[53]=GUEST_ADDR};
     memcpy(raw,report,sizeof report);
+}
+// The emulator starts a report every 18 frames, even if a retry delayed
+// its predecessor. Anchor to the first half, never to the last retry.
+// Keep polling through the final ACK until a NULL confirms the idle gap.
+struct guest_schedule {
+    uint64_t due;
+    bool idle;
+};
+static inline bool guest_due(const struct guest_schedule *q,uint64_t frame) {
+    return !q->idle || frame>=q->due;
+}
+static inline void guest_started(struct guest_schedule *q,uint64_t frame) {
+    q->idle=false;
+    q->due=(q->due ? q->due : frame)+GUEST_PERIOD;
 }
 struct guest_sink {
     bool ack,half,seen;

@@ -65,10 +65,10 @@ static void negotiation(void) {
 
 // Fake one bound peer on a deterministic clock. Radio input is modulated
 // baseband samples, output is decoded from the driver's actual staged bits.
-enum scenario { OK, REFUSE, UNSUPPORTED, RECOVER, NO_ID, NO_ACK, DROP_FIRST, NO_REPLY, DELAYED, PENDING, OFFSET, STEP, MEASURED, RESYNC, GAP, SILENCE, PACED, PACED_GAP, MIXED };
+enum scenario { OK, REFUSE, UNSUPPORTED, RECOVER, NO_ID, NO_ACK, DROP_FIRST, NO_REPLY, DELAYED, PENDING, OFFSET, STEP, MEASURED, RESYNC, GAP, SILENCE, PACED, PACED_GAP, MIXED, CODED };
 static enum scenario mode;
 static int skew_samples,step_samples=36;
-static bool name_reply;
+static bool name_reply,preference_seen;
 static unsigned staged_mhz,rx_mhz;
 static uint8_t staged[400];
 static size_t length;
@@ -95,7 +95,10 @@ static void ready(void) {}
 static uint32_t instant;
 static int last_tx;
 static bool guest_reply;
-static unsigned guest_part;
+enum { MIXED_REPORTS=GUEST_FRAMES/GUEST_PERIOD };
+static unsigned guest_part,guest_first,guest_due_slot,first_report_slot,observed_reports;
+static bool guest_pending,lost_ack,lost_first;
+static unsigned idle_replies;
 static unsigned wait_start,max_gap,skipped,muted;
 static unsigned sent,confirmed;
 uint64_t radio_now(void) { return now; }
@@ -128,7 +131,7 @@ static uint32_t peer_clock(uint64_t t) {
 }
 int radio_send(uint64_t t,unsigned next) {
     unsigned s=slot(t);
-    if (new_net()) assert(t==origin()+s*SLOT);
+    if (new_net()) assert(t==origin()+(uint64_t)s*SLOT);
     assert(t>=now+RADIO_LEAD_US*US && (int)s>last_tx);
     if ((mode==GAP || mode==SILENCE || mode==PACED_GAP) && wait_start && !GET(ROLE_INPUTS)) {
         unsigned gap=s-last_tx;
@@ -136,7 +139,7 @@ int radio_send(uint64_t t,unsigned next) {
         skipped+=gap/2-1; // one transmit opportunity per slot pair
     }
     last_tx=s;
-    assert(s<400);
+    assert(s<400+(mode==MIXED ? 2*GUEST_FRAMES : 0));
     rx_mhz=next;
     now=t+length*US;
     const struct bt_fhs *net=(s%2 || !GET(ROLE_ID)) ? &old : &local;
@@ -158,7 +161,20 @@ int radio_send(uint64_t t,unsigned next) {
     bt_decode_header(staged+72,seed,net->uap,&header,&ok,NULL);
     if (mode==MIXED && ok && header.lt_addr==GUEST_ADDR) {
         assert(net==&local && header.type==BT_TYPE_POLL && GET(GUEST_BEACONS));
-        if (guest_part<2 && header.arqn) guest_part++;
+        if (!guest_first) guest_first=guest_due_slot=s;
+        if (guest_pending && header.arqn) {
+            // Lose the first final ACK. The receiver must keep polling
+            // and accept the repeated second half exactly once.
+            if (guest_part==1 && !lost_ack) lost_ack=true;
+            else {
+                if (++guest_part%2==0) guest_due_slot+=2*GUEST_PERIOD;
+                guest_pending=false;
+            }
+        }
+        // Every first half stays on its original deadline, even
+        // after the extra turn spent repeating a second half.
+        if (!guest_pending && !(guest_part&1) && s>=guest_due_slot) assert(s==guest_due_slot);
+        guest_pending=(guest_part&1) || s>=guest_due_slot;
         guest_reply=true;
         return 0;
     }
@@ -202,9 +218,22 @@ int radio_send(uint64_t t,unsigned next) {
         } else if (data[0]==98) {
             assert(answered && promoted && n==1);
             setup=true;
-        } else assert(data[0]==72 || data[0]==90);
+        } else if (mode==CODED && data[0]==72) {
+            assert(promoted && n==2 && data[1]==3 && !preference_seen);
+            preference_seen=true;
+        } else {
+            // A promoted peer that never enables CQDDR must see no
+            // unsolicited preference or multi-slot advertisement.
+            assert(!promoted && (data[0]==72 || data[0]==90));
+        }
     }
-    if (GET(ROLE_INPUTS)) complete=true;
+    if (mode==MIXED && GET(ROLE_INPUTS)!=observed_reports) {
+        assert(GET(ROLE_INPUTS)==observed_reports+1);
+        observed_reports++;
+        if (!first_report_slot) first_report_slot=s;
+        assert(s-first_report_slot==2*GUEST_PERIOD*(GET(ROLE_INPUTS)-1));
+    }
+    if (GET(ROLE_INPUTS)==(mode==MIXED ? MIXED_REPORTS : 1)) complete=true;
     return complete ? -ECANCELED : 0;
 }
 enum { STREAM_SAMPLES=PACKET_SAMPLES+4*LEAD_SAMPLES };
@@ -216,14 +245,24 @@ static void synthesize(uint64_t at) {
     memset(samples,0,sizeof samples);
     if (guest_reply) {
         guest_reply=false;
+        // Miss the first half of report two. Its retry must not
+        // move the deadline for report three or any later report.
+        if (guest_part==2 && guest_pending && !lost_first) {
+            lost_first=true;
+            return;
+        }
+        // Lose the first idle confirmation after report three. One
+        // more NULL should suffice before polling pauses again.
+        if (guest_part==6 && !guest_pending && ++idle_replies==1) return;
         uint8_t raw[54];
-        guest_report(raw,0);
-        bool has_data=guest_part<2;
-        struct bt_header h={.lt_addr=GUEST_ADDR,.flow=1,.seqn=!guest_part,
+        guest_report(raw,guest_part/2);
+        bool has_data=guest_pending;
+        bool second=guest_part&1;
+        struct bt_header h={.lt_addr=GUEST_ADDR,.flow=1,.seqn=!second,
                             .type=has_data?BT_TYPE_DH1:BT_TYPE_NULL};
         assert(rx_mhz==role_mhz(&local,clk(s)));
         n=bt_encode_packet(local.lap,local.uap,(clk(s)>>1)&63,&h,NULL,
-                           guest_part?1:2,raw+(guest_part?27:0),has_data?27:0,bits);
+                           second?1:2,raw+(second?27:0),has_data?27:0,bits);
     } else if ((s&1) && !GET(ROLE_ID)) {
         assert(rx_mhz==role_mhz(&old,clk(s)));
         if (mode==NO_ID || (mode==DROP_FIRST && GET(ROLE_FHS)==1)) return;
@@ -237,19 +276,44 @@ static void synthesize(uint64_t at) {
         size_t len=0;
         uint8_t seq=1;
         uint8_t kind=net==&old ? BT_TYPE_POLL : BT_TYPE_NULL, llid=3;
-        if (net==&local && setup && hid_acked<sizeof inbound/sizeof *inbound) {
+        uint8_t automatic=ROLE_AUTO<<1|1, coded[54];
+        if (net==&local && setup && mode==CODED && hid_acked>=1) {
+            // Enable CQDDR, then ignore the preference. The full report
+            // must still pass through four error-corrected DM1 fragments.
+            if (hid_acked==1) {
+                kind=BT_TYPE_DM1; p=&automatic; len=1;
+            } else if (hid_acked<8) {
+                unsigned i=hid_acked-1;
+                kind=inbound[i].kind; llid=inbound[i].llid;
+                len=inbound[i].len; p=inbound[i].p;
+            } else if (hid_acked<12) {
+                memcpy(coded,inbound[7].p,27);
+                memcpy(coded+27,inbound[8].p,27);
+                kind=BT_TYPE_DM1;
+                llid=hid_acked==8 ? 2 : 1;
+                p=coded+17*(hid_acked-8);
+                len=hid_acked==11 ? 3 : 17;
+            }
+            seq=1^(hid_acked&1);
+            hid_sent=hid_acked+(len!=0);
+        } else if (net==&local && setup && (mode==MIXED || hid_acked<sizeof inbound/sizeof *inbound)) {
             // Same quiet period with valid NULL replies or no RF response.
             if ((mode==GAP || mode==SILENCE || mode==PACED_GAP || mode==MIXED) && hid_acked==7 && !wait_start) {
                 wait_start=s;
                 if (mode==MIXED) SET(LED_READY,1);
             }
-            if (wait_start && s-wait_start<2*(BUSY_FRAMES+2*POLL_FRAMES)) {
+            unsigned gap=2*(BUSY_FRAMES+2*POLL_FRAMES);
+            // After the quiet interval offer one physical half every
+            // nine frames, independently of the guest's ACKs.
+            if (mode==MIXED && wait_start) gap+=(hid_acked-7)*GUEST_PERIOD;
+            if (wait_start && s-wait_start<gap) {
                 if (mode==SILENCE) { muted++; return; }
             } else {
-                kind=inbound[hid_acked].kind;
-                llid=inbound[hid_acked].llid;
-                len=inbound[hid_acked].len;
-                p=inbound[hid_acked].p;
+                unsigned i=hid_acked<7 ? hid_acked : 7+(hid_acked-7)%2;
+                kind=inbound[i].kind;
+                llid=inbound[i].llid;
+                len=inbound[i].len;
+                p=inbound[i].p;
                 seq=1^(hid_acked&1);
                 hid_sent=hid_acked+1;
             }
@@ -282,7 +346,7 @@ static void synthesize(uint64_t at) {
     // Replay the observed +36 sample step after setup, on the first
     // input instead of the handoff. The peer holds it until acknowledged.
     if (mode==RESYNC && hid_sent>=8) delay=step_samples;
-    int shift=(s&1) ? delay-(int)(at+8*US-(origin()+s*SLOT))/RADIO_SAMPLE : 0;
+    int shift=(s&1) ? delay-(int)(at+8*US-(origin()+(uint64_t)s*SLOT))/RADIO_SAMPLE : 0;
     // A packet starting before the fine capture is inaudible. On
     // retransmission its access code must fit in the recovery window.
     if (mode==RESYNC && LEAD_SAMPLES-8+shift<0) return;
@@ -322,12 +386,14 @@ static void run(enum scenario which) {
         SET(ROLE_STATE,ROLE_CENTRAL);
         SET(ROLE_INPUTS,0);
     }
-    name_reply=false;
+    name_reply=preference_seen=false;
     role_self=local;
     mode=which;
     SET(ROLE_PACE,mode==PACED || mode==PACED_GAP);
     SET(GUEST_MODE,mode==MIXED);
-    guest_part=0;
+    guest_part=guest_first=guest_due_slot=first_report_slot=observed_reports=0;
+    guest_pending=lost_ack=lost_first=false;
+    idle_replies=0;
     guest_reply=false;
     last_tx=-1;
     wait_start=max_gap=skipped=muted=0;
@@ -335,7 +401,9 @@ static void run(enum scenario which) {
     now=0;
     requested=answered=complete=promoted=setup=false;
     hid_sent=hid_acked=0;
-    uint8_t input[1024]={0};
+    // Next power of two for the full run of 49-byte reports.
+    uint8_t input[65536]={0};
+    _Static_assert(sizeof input>=49*MIXED_REPORTS,"increase the test FIFO");
     struct spp_link l={.rx_gain=-1,.name="test",.rx={.size=sizeof input,.buf=input},.changed=changed,.rx_ready=ready};
     struct link_start start={.first=clock0,.epoch=epoch0,.fhs=&old,.gain=settle(SCAN_GAIN,150)};
     int rc=link_run(&l,&start);
@@ -371,10 +439,14 @@ static void run(enum scenario which) {
         assert(abs((int32_t)GET(ROLE_POLL_SHIFT)-36)<=SPS/4);
     }
     if (mode==DELAYED) assert(!GET(ROLE_TIMEOUT));
-    assert(GET(ROLE_ACK)==promoted && GET(ROLE_INPUTS)==promoted);
+    unsigned reports=mode==MIXED ? MIXED_REPORTS : promoted;
+    assert(GET(ROLE_ACK)==promoted && GET(ROLE_INPUTS)==reports);
     if (promoted) {
         assert(GET(LMP_SETUP)==1 && GET(CONTROL)==1 && GET(INTERRUPT)==1 && GET(ENABLE)==1);
-        assert(spp_ring_used(&l.rx)==49 && input[0]==1 && input[3]==64 && input[48]==0xa5);
+        assert(spp_ring_used(&l.rx)==49*reports && GET(ROLE_PREF)==(mode==CODED));
+        if (mode==CODED) assert(preference_seen && GET(ROLE_AUTO_RATE)==1 && GET(ROLE_DM1)==4);
+        for (unsigned i=0;i<reports;i++)
+            assert(input[i*49]==1 && input[i*49+3]==64 && input[i*49+48]==0xa5);
     }
     assert(GET(ROLE_STATE)==(promoted?ROLE_CENTRAL:ROLE_FALLBACK));
     if (mode==NO_ID) assert(GET(ROLE_FHS)==16 && !GET(ROLE_POLLS) && GET(ROLE_TIMEOUT)==2);
@@ -420,9 +492,35 @@ static void guest_test(void) {
     guest_accept(&sink,h,1,raw+27,27);
     assert(sink.ack && !sink.half && sink.reports==1);
 }
+static void rate_test(void) {
+    struct spp_link l={.name="test"};
+    struct bt_host h={0};
+    const uint8_t automatic[]={ROLE_AUTO<<1|1,0};
+    struct work w={.master=true,.l=&l,.h=&h,.llid=3,.data=automatic,.size=1};
+    trial.phase=ROLE_CENTRAL;
+    handle_payload(&w); // too early
+    w.setup_complete=true;
+    w.size=2;
+    handle_payload(&w); // malformed
+    assert(!h.count && !GET(ROLE_PREF) && GET(ROLE_AUTO_RATE)==1);
+    h.count=BT_HOST_QUEUE;
+    w.size=1;
+    handle_payload(&w);
+    assert(!w.preferred && GET(ROLE_FULL) && h.count==BT_HOST_QUEUE);
+    h.count=0;
+    w.size=1;
+    handle_payload(&w);
+    w.size=1;
+    handle_payload(&w);
+    assert(w.preferred && h.count==1 && GET(ROLE_PREF)==1);
+    assert(h.queue[0].llid==3 && h.queue[0].len==2);
+    assert(h.queue[0].data[0]==72 && h.queue[0].data[1]==3);
+    memset(trace,0,sizeof trace);
+}
 int main(void) {
     bt_dh_init();
     guest_test();
+    rate_test();
     negotiation();
     for (int i=OK;i<=NO_REPLY;i++) run(i);
     run(DELAYED);
@@ -436,9 +534,15 @@ int main(void) {
         assert(role_stride(i*2400)==expected[i]);
         assert(role_stride((i+1)*2400-1)==expected[i]);
     }
+    run(CODED);
     run(MIXED);
-    assert(GET(GUEST_BEACONS)==1 && GET(GUEST_REPORTS)==1 && guest_part==2);
-    assert(!GET(GUEST_LATE) && !GET(GUEST_INVALID) && GET(GUEST_RX)==GET(GUEST_POLLS));
+    printf("Mixed: pad %u, guest %u, acknowledged %u, polls %u, saved %u, duplicates %u\n",
+           GET(ROLE_INPUTS),GET(GUEST_REPORTS),guest_part/2,GET(GUEST_POLLS),GET(GUEST_SAVED),GET(GUEST_DUP));
+    assert(GET(GUEST_BEACONS)==1 && GET(GUEST_REPORTS)==guest_part/2 && guest_part/2>=MIXED_REPORTS);
+    assert(first_report_slot && (unsigned)last_tx-first_report_slot==2*GUEST_PERIOD*(MIXED_REPORTS-1));
+    assert(lost_ack && GET(GUEST_DUP)==1 && GET(GUEST_SAVED)>0);
+    assert(lost_first && idle_replies==2);
+    assert(!GET(GUEST_LATE) && !GET(GUEST_INVALID) && GET(GUEST_RX)+2==GET(GUEST_POLLS));
     run(PACED_GAP);
     run(PACED);
     assert(GET(ROLE_STRIDE)==3);

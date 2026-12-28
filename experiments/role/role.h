@@ -8,6 +8,7 @@
 // Core Vol 2 C §§3, 4.1.1, 4.4.2, 5. PDU integers and BD_ADDR are LSB first.
 // Keep all decisions in the radio task. Only telemetry crosses to the console.
 enum {
+    ROLE_AUTO=35, ROLE_DH1_RATE=1|(1<<1), // no FEC, one slot
     ROLE_FEATURES_REQ=39, ROLE_FEATURES_RES=40, ROLE_SLOT_OFFSET=52, ROLE_SWITCH_REQ=19,
     ROLE_BITS=(1<<3)|(1<<5), // slot offset and role switch
     ROLE_CLOCK_MASK=0x0fffffff, ROLE_SLOT_MASK=ROLE_CLOCK_MASK>>1,

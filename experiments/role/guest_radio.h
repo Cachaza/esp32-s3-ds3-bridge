@@ -5,6 +5,7 @@
 #include "guest.h"
 static struct {
     struct guest_sink sink;
+    struct guest_schedule schedule;
     struct packet rx;
     uint8_t bits[400];
     unsigned start,turns;
@@ -33,6 +34,7 @@ static size_t guest_feed(void *ctx,const uint32_t *words,size_t from,size_t n) {
 // rebuilding the real poll. No guest operation can move the DS3 clock.
 static int guest_turn(const struct bt_fhs *net,const uint8_t *ac,uint64_t at,uint32_t c) {
     unsigned lap=net->lap,uap=net->uap;
+    guest.schedule.idle=false;
     bool beacon=!guest.heard && !(guest.turns++%2);
     struct bt_header h={.lt_addr=GUEST_ADDR,.flow=1,.type=BT_TYPE_POLL,.arqn=guest.sink.ack};
     size_t n=beacon ? guest_beacon(lap,uap,c,guest.bits)
@@ -58,7 +60,12 @@ static int guest_turn(const struct bt_fhs *net,const uint8_t *ac,uint64_t at,uin
     if (p->h.type!=BT_TYPE_DH1 && p->h.type!=BT_TYPE_NULL) return 0;
     guest.heard=true;
     COUNT(GUEST_RX);
-    if (p->h.type==BT_TYPE_NULL) return 0;
+    if (p->h.type==BT_TYPE_NULL) {
+        // Even if the first NULL was lost, a fresh NULL confirms
+        // this emulator has no pending payload. Keep ARQN independent.
+        guest.schedule.idle=!guest.sink.half;
+        return 0;
+    }
     uint8_t llid,*data;
     size_t size;
     if (!packet_payload(p,&llid,&data,&size)) {
@@ -66,7 +73,9 @@ static int guest_turn(const struct bt_fhs *net,const uint8_t *ac,uint64_t at,uin
         COUNT(GUEST_CRC);
         return 0;
     }
+    bool half=guest.sink.half;
     guest_accept(&guest.sink,p->h,llid,data,size);
+    if (!half && guest.sink.half) guest_started(&guest.schedule,at/FRAME);
     SET(GUEST_REPORTS,guest.sink.reports);
     SET(GUEST_INVALID,guest.sink.invalid);
     SET(GUEST_DUP,guest.sink.duplicates);

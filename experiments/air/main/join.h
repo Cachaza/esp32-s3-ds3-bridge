@@ -31,9 +31,9 @@ static int join_trial(void) {
         l->address=GUEST_ADDR;
         unsigned due=0;
         bool partial=false,pending=false;
-        for (unsigned f=1;f<GUEST_FRAMES && !stopping();f++) {
+        for (unsigned f=1;f<join_frames && !stopping();f++) {
             unsigned c=(base+4*f)&GUEST_MASK;
-            uint64_t at=epoch+f*FRAME;
+            uint64_t at=epoch+(uint64_t)f*FRAME;
             if ((rc=radio_tune(mhz(c)))) return rc;
             rc=listen_at(at,c,GUEST_ADDR);
             if (rc==-ETIME || rc==-ETIMEDOUT) { late++; continue; }

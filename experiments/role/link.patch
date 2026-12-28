@@ -13,28 +13,67 @@
  static struct packet packet;
  static bool wake_rx;
  static size_t rx_space(void *ctx) { return spp_ring_space(&((struct spp_link *)ctx)->rx); }
-@@ -102,8 +108,10 @@
+@@ -81,7 +87,7 @@
+ 	                             * repetition must not differ */
+ 	unsigned entries;           /* in the predicted reply */
+ 	unsigned max_slots;         /* the central lets us use */
+-	bool peer_flow, detach, open, was_open;
++	bool peer_flow, detach, open, was_open, setup_complete, preferred;
+ 	uint8_t peer[6];
+ 	uint8_t llid;               /* accepted payload, handled in the next capture */
+ 	size_t size;
+@@ -102,8 +108,21 @@
  		uint8_t reply[17];
  		/* The peripheral ends the setup after the central. */
  		SET(LMP_LAST,w->data[0] >> 1);
 +		if (!w->master && role_lmp(&trial,h,&role_self,w->c,w->data,size)) return;
++		// Core Vol 2 C 4.1.7. Only the sender can enable rate requests.
++		if (trial.phase==ROLE_CENTRAL && size==1 && w->data[0]>>1==ROLE_AUTO) {
++			COUNT(ROLE_AUTO_RATE);
++			if (w->setup_complete && !w->preferred) {
++				const uint8_t pref[]={LMP_PREFERRED_RATE<<1,ROLE_DH1_RATE};
++				w->preferred=bt_host_queue(h,3,pref,sizeof pref);
++				if (w->preferred) COUNT(ROLE_PREF);
++				else COUNT(ROLE_FULL);
++			}
++			return;
++		}
  		const bool last = w->master && w->data[0] >> 1 == LMP_SETUP_COMPLETE;
  		const size_t n = last ? 0 : spp_lmp_answer(l->name, w->data, size, reply);
 +		if (n==9 && w->data[0]>>1==ROLE_FEATURES_REQ) reply[1]|=ROLE_BITS;
  		if (n) bt_host_queue(h, 3, reply, n);
  		if (w->master && size > 1 && w->data[0] >> 1 == LMP_ACCEPTED && w->data[1] == LMP_HOST_CONNECTION) {
  			const uint8_t done = LMP_SETUP_COMPLETE << 1;
-@@ -241,6 +249,9 @@
- 	int skew;                   /* as central: delay of the peer's slots */
+@@ -111,10 +130,14 @@
+ 		}
+ 		if (w->data[0] >> 1 == LMP_SETUP_COMPLETE) {
+ 			COUNT(LMP_SETUP);
+-			/* No FEC. Packet size 1: one slot, 3: five slots. */
+-			const uint8_t pref[] = { LMP_PREFERRED_RATE << 1 | !w->master, 1 | (SPP_MAX_SLOTS > 1 ? 3 : 1) << 1 };
+-			bt_host_queue(h, 3, pref, sizeof(pref));
+-			if (SPP_MAX_SLOTS > 1) {
++			w->setup_complete=true;
++			// A promoted DS3 keeps the default single-slot allowance.
++			// Preserve the original peripheral path on fallback.
++			if (trial.phase!=ROLE_CENTRAL) {
++				const uint8_t pref[] = { LMP_PREFERRED_RATE << 1 | !w->master, 1 | (SPP_MAX_SLOTS > 1 ? 3 : 1) << 1 };
++				bt_host_queue(h, 3, pref, sizeof(pref));
++			}
++			if (trial.phase!=ROLE_CENTRAL && SPP_MAX_SLOTS > 1) {
+ 				const uint8_t slots[] = { LMP_MAX_SLOT << 1 | !w->master, SPP_MAX_SLOTS };
+ 				bt_host_queue(h, 3, slots, sizeof(slots));
+ 			}
+@@ -242,6 +265,9 @@
  	uint8_t peer[6];
  };
-+
+ 
 +#include "role_radio.h"
 +#include "guest_radio.h"
- 
++
  /* Both roles are one loop over frames of the peer's slot and ours after it. Render our packet while listening, then
   * send it only if the received header confirms the predicted acknowledgement and any payload has a valid CRC.
-@@ -251,6 +262,33 @@
+  * The peripheral follows the central's slots, and stays silent if the prediction failed. The central keeps its own and
+@@ -251,6 +277,33 @@
  {
  	static struct bt_host host;
  	static uint8_t cac[68], gains[79];
@@ -62,13 +101,13 @@
 +	SET(ROLE_RELOCK_SHIFT,0);
 +	SET(ROLE_STRIDE,1);
 +	memset(&guest,0,sizeof guest);
-+	for (int i=GUEST_BEACONS;i<=GUEST_DUP;i++) SET(i,0);
++	for (int i=GUEST_BEACONS;i<=GUEST_SAVED;i++) SET(i,0);
 +	unsigned missed_replies=0;
 +restart_link:;
  	const struct bt_fhs *const fhs = s->fhs;
  	const uint32_t central = ((fhs->uap & 15u) << 24) | fhs->lap, first = s->first;
  	struct work work = { .l = l, .h = &host, .fhs = fhs, .master = s->master, .central = central,
-@@ -264,13 +302,15 @@
+@@ -264,13 +317,15 @@
  
  	memcpy(work.peer, s->peer, sizeof(work.peer));
  	bt_id_packet(fhs->lap, cac);
@@ -86,7 +125,7 @@
  		const uint8_t pdu = LMP_HOST_CONNECTION << 1;
  		bt_host_queue(&host, 3, &pdu, 1);
  	}
-@@ -278,15 +318,58 @@
+@@ -278,15 +333,57 @@
  	for (uint64_t k = 0; k - last < IDLE_FRAMES; k++) {
  		const uint32_t c = (first + k*4) & 0xfffffff;
  		uint64_t at = epoch + k*FRAME;
@@ -116,9 +155,8 @@
 +		unsigned skip=0;
 +		bool joint=s==&promoted && GET(GUEST_MODE) && host.open && !detach_by && GET(LED_READY);
 +		if (joint && !guest.start) guest.start=(unsigned)k;
-+		// Match the air bench's 2 s acquisition plus 2 s stream.
-+		joint=joint && k-guest.start<2*GUEST_FRAMES;
-+		if (joint && !deaf) skip=2;
++		joint=joint && k-guest.start<GUEST_ACQUIRE+GUEST_FRAMES;
++		if (joint && !deaf) skip=GUEST_ROTATION-1;
 +		if (s==&promoted && GET(GUEST_MODE)) SET(ROLE_STRIDE,skip+1);
 +		if (s==&promoted && GET(ROLE_PACE) && host.open && !detach_by && !deaf) {
 +			skip=role_stride((unsigned)k)-1;
@@ -129,7 +167,7 @@
  		if (k - yielded > 2*YIELD_FRAMES) { /* no quiet moment so far, see below */
  			yielded = k;
  			if (!SLEEPS) vTaskDelay(1);
-+		}
+ 		}
 +		if (s==&promoted && !k) {
 +			// The POLL response was captured by role_handoff. Reuse normal
 +			// CRC/ARQ processing without taking a second, late capture.
@@ -140,13 +178,13 @@
 +			work.deaf=true;
 +			if ((rc=work.rc)!=0) break;
 +			goto received;
- 		}
++		}
  		if (radio_now() + 12*US > at) { work.sent = 0; continue; }
 -		const unsigned ch = bt_hop_connection(central, c);
  		radio_gain(gains[ch]);
  		if ((rc = radio_tune(2402 + ch)) != 0) break;
  
-@@ -299,21 +382,24 @@
+@@ -299,21 +396,26 @@
  		}
  		if (detach_by && (k > detach_by || (detach && !host.count))) break;
  
@@ -164,7 +202,9 @@
 -			if (host.count || k - busy < BUSY_FRAMES || k % POLL_FRAMES == 0) {
 +			// Keep an open DS3 on the two-player rotation even after
 +			// an input gap. Setup and disconnected links keep SPP pacing.
-+			unsigned interval=s==&promoted && host.open ? 2 : POLL_FRAMES;
++			// The previous idle branch already skipped one frame. A
++			// second parity check here could stretch the gap to three.
++			unsigned interval=s==&promoted && host.open ? 1 : POLL_FRAMES;
 +			if (host.count || k - busy < BUSY_FRAMES || k % interval == 0) {
  				reply_work(&work);
  				if ((rc = work.rc) != 0) break;
@@ -174,7 +214,7 @@
  				serve_host(&work);
  				radio_sleep_until((uint32_t)at);
  				while (radio_now() < at) {
-@@ -343,7 +429,17 @@
+@@ -343,7 +445,17 @@
  			work.deaf = false;
  			packet_begin(&packet, cac, fhs->lt_addr, fhs->uap, (c >> 1) & 63);
  #if CONFIG_CLASSIC_SPP_MULTI_SLOT
@@ -193,7 +233,7 @@
  #else
  			rc = radio_capture(PACKET_SAMPLES, at + skew - 8*US, &words, &t0, reply_work, &work);
  #endif
-@@ -361,13 +457,23 @@
+@@ -361,13 +473,23 @@
  #endif
  			if (l->rx_gain < 0) gains[ch] = adapt(gains[ch], packet.amp, packet.synced);
  			l->stats.rx_gain = gains[ch];
@@ -219,7 +259,26 @@
  				epoch += packet.shift*RADIO_SAMPLE;
  				at += packet.shift*RADIO_SAMPLE;
  			}
-@@ -424,14 +530,25 @@
+@@ -401,6 +523,7 @@
+ 		bool good = !payload || packet_payload(&packet, &llid, &data, &size);
+ 		if (good && payload && packet.weak > patience) {
+ 			good = false;
++			if (s==&promoted) COUNT(ROLE_WEAK);
+ 			patience = 2*patience + 1;
+ 		} else if (good && payload) patience = 0;
+ 		if (!good) {
+@@ -410,6 +533,10 @@
+ 			again = true;
+ 		} else if (payload && work.resp.arqn && last_seq != h.seqn) {
+ 			last_seq = h.seqn;
++			if (s==&promoted && size && (llid==1 || llid==2)) {
++				if (h.type==BT_TYPE_DM1) COUNT(ROLE_DM1);
++				if (h.type==BT_TYPE_DH1) COUNT(ROLE_DH1);
++			}
+             if (size && (llid == 1 || llid == 2))
+                 stamp_acl(llid, h.type, (uint32_t)(radio_now() - at) / US);
+ 			work.llid = llid;
+@@ -424,14 +551,25 @@
  			render_reply(&work, slots);
  			if ((rc = work.rc) != 0) break;
  		}
@@ -247,11 +306,14 @@
          if (h.type==BT_TYPE_DH1 && early_input(&work)) {
              // Reserve 25 us (initial estimate under half the measured
              // 55 us before normal radio preparation). D8 tracks the
-@@ -449,8 +566,19 @@
+@@ -449,8 +587,22 @@
              } else COUNT(DEFERRED_PACKETS);
          }
  		if ((int32_t)(target - radio_now())/US < RADIO_LEAD_US) { l->stats.late_slots++; continue; }
-+		if (joint && skip && resp.type==BT_TYPE_POLL && !work.size) {
++		bool share=joint && skip && resp.type==BT_TYPE_POLL && !work.size;
++		if (share && !guest_due(&guest.schedule,(at+slots*SLOT)/FRAME)) {
++			COUNT(GUEST_SAVED);
++		} else if (share) {
 +			uint32_t gc=(c+2*slots)&ROLE_CLOCK_MASK;
 +			rc=guest_turn(fhs,cac,at+slots*SLOT,gc);
 +			if (rc) break;
@@ -268,7 +330,7 @@
  		const unsigned next = bt_hop_connection(central, first + (k + 1)*4);
  		radio_gain(gains[next]);
  		rc = radio_send(target, 2402 + next);
-@@ -703,6 +831,18 @@
+@@ -703,6 +855,18 @@
  		.lap = (mac[3] << 16) | (mac[4] << 8) | mac[5],
  		.sr = 1, .class_of_device = l->class_of_device,
  	};
@@ -278,7 +340,7 @@
 +		bt_id_packet(fhs.lap,bits);
 +		uint64_t t=radio_now()+FRAME;
 +		uint32_t base=(t/FRAME*4)&ROLE_CLOCK_MASK;
-+		for (unsigned f=0;f<2*GUEST_FRAMES && !l->stop;f+=3) {
++		for (unsigned f=0;f<2*GUEST_ACQUIRE && !l->stop;f+=GUEST_ROTATION) {
 +			int rc=guest_turn(&fhs,bits,t+f*FRAME,(base+4*f)&ROLE_CLOCK_MASK);
 +			if (rc) return rc;
 +		}
