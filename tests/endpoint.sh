@@ -29,7 +29,8 @@ static bool tud_hid_report(uint8_t id, const void *buf, size_t n) {
 #define heap_caps_get_minimum_free_size(x) (x)
 #define heap_caps_get_largest_free_block(x) (x)
 EOF
-sed -n '/^uint32_t input_us/,/^static ds4_t last;/p; /^void usb_update(/,/^}/p' main/usb.c >> "$dest"
+sed -n '/^uint32_t input_us/,/^radio_time_t pending_radio/p' main/main.c >> "$dest"
+sed -n '/^static radio_sample_t radio_flight/,/^static ds4_t last;/p; /^void usb_update(/,/^}/p' main/usb.c >> "$dest"
 cat >> "$dest" <<'EOF'
 static void complete(void) {
     ready=true;

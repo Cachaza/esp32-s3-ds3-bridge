@@ -7,7 +7,7 @@ dest=${1:?Pass the absolute path to the Studio firmware directory}
 [[ "$dest" = /* && ! -e .local/peer.h ]] || { echo "Use a clean checkout without .local/peer.h and an absolute output path." >&2; exit 1; }
 mkdir -p .local
 python tools/prepare.py
-idf.py -B build-studio -DPROJECT_VER="${STUDIO_VERSION:-dev}" build
+idf.py -B build-studio -DDS3_ROLE_LAB=OFF -DPROJECT_VER="${STUDIO_VERSION:-dev}" build
 app=build-studio/ds3bridge.bin
 bytes=$(wc -c < "$app")
 # Reserve the final 4 KiB erase sector of the 1 MiB factory partition.

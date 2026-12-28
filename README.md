@@ -1,6 +1,8 @@
 # Turn an ESP32-S3 into a wireless USB gamepad receiver
 
-> **v0.3.0 development branch.** Try three onboard profiles, button toggles, Shift mappings, two-stage triggers, quick reset, stick calibration and rumble notifications. [See the controls and setup notes](https://github.com/Cachaza/s3-studio/blob/develop/v0.3.0/docs/profiles.md). These changes still need hardware testing. The downloads below are for the latest public release.
+> **v0.4.0 development** explores two controllers on one ESP32-S3. [See the experiments and what still needs hardware testing.](experiments/role/README.md) The playable firmware still supports one controller per board.
+>
+> **From v0.3.0** Try three onboard profiles, button toggles, Shift mappings, two-stage triggers, quick reset, stick calibration and rumble notifications. [See the controls and setup notes](https://github.com/Cachaza/s3-studio/blob/develop/v0.3.0/docs/profiles.md). These changes still need hardware testing. The downloads below are for the latest public release.
 
 My PS3 controller wouldn’t connect to my Mac over Bluetooth. I had a DualShock 3, an ESP32-S3 and a game I wanted to play. So I turned the board into a wireless receiver.
 
@@ -25,6 +27,8 @@ You’ll need to build the experimental firmware from source. Studio installs th
 ### Can two people play?
 
 Each ESP32-S3 handles one wireless DualShock 3 and presents one gamepad over USB. For two players, the experimental setup uses two receivers, each paired separately. The v0.3 Studio build lets you select the receiver to edit under **Profile manager → Find receivers**. Simultaneous play with two physical receivers still needs testing. A Wii Remote needs a separate controller implementation.
+
+The v0.4.0 experiments test whether one board can [take over Bluetooth timing](experiments/role/README.md), [share the radio between players](experiments/scheduler/README.md) and [show two gamepads to macOS](experiments/dual-usb/README.md). Two and four simulated controllers have kept separate inputs. No physical multiplayer session has been tested yet.
 
 ## Get connected
 

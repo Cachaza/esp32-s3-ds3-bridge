@@ -51,6 +51,9 @@ static void signal_reply(struct bt_host *h, unsigned op, unsigned id, const uint
 // Preserve the ACL queue, reassembly and link ABI. Replace RFCOMM with the
 // two incoming HID channels. Only the DS3 initiates a connection here.
 #include "trace.h"
+#ifdef DS3_ROLE_LAB
+#include "role.h"
+#endif
 #include "timing.h"
 #include "controls.h"
 #include "binding.h"
@@ -168,6 +171,9 @@ static void receive_sdu(struct bt_host *h,unsigned cid,const uint8_t *p,size_t n
         stamp_input(GET(INPUTS)+1);
         h->rx_data(h->ctx,p+1,INPUT_SIZE);
         COUNT(INPUTS);
+#ifdef DS3_ROLE_LAB
+        if (GET(ROLE_STATE)==ROLE_CENTRAL) COUNT(ROLE_INPUTS);
+#endif
         if (!h->led_sent) h->led_sent=output(h,0);
     }
 }

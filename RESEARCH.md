@@ -78,7 +78,7 @@ The first USB-only run enumerated and delivered reports, then a soft
 restart left the serial interface unavailable. The follow-up explicitly
 returns the PHY to Serial/JTAG before restart.
 
-This prototype does not implement EDR, out-of-band audio, authentication,
+The standard receiver does not implement EDR, out-of-band audio, authentication,
 encryption, role switch, general SDP, or a full HID host. The DS3 is
 expected to initiate both HID channels. The FHS address check is a filter,
 not authentication. A page response necessarily precedes knowledge of
@@ -510,3 +510,12 @@ A DA write can name its slot with byte 42 set to 1, the label in bytes 43 to 58 
 Labels are saved on disconnect in a separate 258-byte `labels1` record next to `slots1`, whose layout is unchanged. The record also holds a copy of each slot's settings. On load a label is used only if that copy matches the slot, so a name is dropped if older firmware changed the settings under it. Older firmware ignores the record. A missing or damaged record loses names only.
 
 The controller path applies calibration before stabilization and stick curves. It uses unmodified trigger pressure for stage and reset decisions. Toggles operate on physical button edges before remapping. Shift selects the destination map. Full-press actions add game outputs independently of that map. The monitor keeps both the untouched physical report and final output. Optional notifications use an estimated 100 ms pulse, one existing rumble refresh interval. Pulse feel, calibration tolerances, HID writes and shortcut timing still need hardware validation.
+
+
+## One radio and multiple players in v0.4.0
+
+The [role-switch experiment](experiments/role/README.md) keeps the original receiver loop available as the default. A simulated DS3 completed the switch and delivered a two-fragment input. Delaying the first reply by one microsecond initially lost every POLL answer. Centering the capture on the previous ID fixed the simulated case. The real pad’s timing remains unknown.
+
+A [replay of 1,024 measured reports](experiments/scheduler/README.md) estimates how long ready data waits for a reply slot. At the 95th percentile, the lossless model adds 2.999 ms with two pads and 5.374 ms with four. It assumes the DS3 keeps its original cadence after switching roles. These are scheduling estimates. They exclude the controller’s sampling delay, game engine and display.
+
+The independent [dual USB test](experiments/dual-usb/README.md) builds a radio-free image with two HID interfaces. Host checks confirm the endpoint budget, synthetic patterns and verifier decisions. The next measurement is whether macOS exposes two simultaneous Game Controller devices on one USB port.

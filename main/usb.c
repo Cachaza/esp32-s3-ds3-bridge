@@ -61,8 +61,6 @@ static const uint8_t conf[]={
 // so at most one transfer is in flight. All clocks below wrap modulo 2^32.
 #include "timing.h"
 #include "esp_heap_caps.h"
-uint32_t input_us[TIMING_SLOTS];
-radio_time_t pending_radio, input_radio[TIMING_SLOTS];
 static radio_sample_t radio_flight, radio_history[3];
 _Static_assert(sizeof(radio_history)==60, "D7 must contain three 20-byte samples");
 typedef struct { uint32_t id, received, submitted, completed; } sample_t;

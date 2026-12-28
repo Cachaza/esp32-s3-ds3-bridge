@@ -1,0 +1,155 @@
+--- a/src/spp_role.c
++++ b/src/spp_role.c
+@@ -56,6 +56,12 @@
+ 	return gain;
+ }
+ 
++#ifndef DS3_ROLE_LAB
++#error "Only the serial lab may build the role-switch driver"
++#endif
++#include "role.h"
++static struct bt_fhs role_self;
++static struct role_trial trial;
+ static struct packet packet;
+ static bool wake_rx;
+ static size_t rx_space(void *ctx) { return spp_ring_space(&((struct spp_link *)ctx)->rx); }
+@@ -102,8 +108,10 @@
+ 		uint8_t reply[17];
+ 		/* The peripheral ends the setup after the central. */
+ 		SET(LMP_LAST,w->data[0] >> 1);
++		if (!w->master && role_lmp(&trial,h,&role_self,w->c,w->data,size)) return;
+ 		const bool last = w->master && w->data[0] >> 1 == LMP_SETUP_COMPLETE;
+ 		const size_t n = last ? 0 : spp_lmp_answer(l->name, w->data, size, reply);
++		if (n==9 && w->data[0]>>1==ROLE_FEATURES_REQ) reply[1]|=ROLE_BITS;
+ 		if (n) bt_host_queue(h, 3, reply, n);
+ 		if (w->master && size > 1 && w->data[0] >> 1 == LMP_ACCEPTED && w->data[1] == LMP_HOST_CONNECTION) {
+ 			const uint8_t done = LMP_SETUP_COMPLETE << 1;
+@@ -242,6 +250,8 @@
+ 	uint8_t peer[6];
+ };
+ 
++#include "role_radio.h"
++
+ /* Both roles are one loop over frames of the peer's slot and ours after it. Render our packet while listening, then
+  * send it only if the received header confirms the predicted acknowledgement and any payload has a valid CRC.
+  * The peripheral follows the central's slots, and stays silent if the prediction failed. The central keeps its own and
+@@ -251,6 +261,21 @@
+ {
+ 	static struct bt_host host;
+ 	static uint8_t cac[68], gains[79];
++	struct link_start promoted=*s;
++	trial=(struct role_trial){0};
++	SET(ROLE_STATE,ROLE_NEW);
++	SET(ROLE_FEATURES,0);
++	SET(ROLE_INSTANT,0);
++	SET(ROLE_TIMEOUT,0);
++	SET(ROLE_REJECT,0);
++	SET(ROLE_FHS,0);
++	SET(ROLE_ID,0);
++	SET(ROLE_POLLS,0);
++	SET(ROLE_ACK,0);
++	SET(ROLE_LATE,0);
++	SET(ROLE_FULL,0);
++	SET(ROLE_INPUTS,0);
++restart_link:;
+ 	const struct bt_fhs *const fhs = s->fhs;
+ 	const uint32_t central = ((fhs->uap & 15u) << 24) | fhs->lap, first = s->first;
+ 	struct work work = { .l = l, .h = &host, .fhs = fhs, .master = s->master, .central = central,
+@@ -264,13 +289,15 @@
+ 
+ 	memcpy(work.peer, s->peer, sizeof(work.peer));
+ 	bt_id_packet(fhs->lap, cac);
+-	memset(&host, 0, sizeof(host));
++	// ARQ restarts at the switch. Pending Link Manager work must survive.
++	if (s!=&promoted) memset(&host, 0, sizeof(host));
+ 	host.rx_space = rx_space;
+ 	host.rx_data = rx_data;
+ 	host.ctx = l;
+ 	host.service_name = l->service;
+ 	memset(gains, l->rx_gain >= 0 ? l->rx_gain : s->gain, sizeof(gains));
+-	if (s->master) {
++	if (s==&promoted) role_complete(&trial,&host,true);
++	else if (s->master) {
+ 		const uint8_t pdu = LMP_HOST_CONNECTION << 1;
+ 		bt_host_queue(&host, 3, &pdu, 1);
+ 	}
+@@ -278,6 +305,26 @@
+ 	for (uint64_t k = 0; k - last < IDLE_FRAMES; k++) {
+ 		const uint32_t c = (first + k*4) & 0xfffffff;
+ 		uint64_t at = epoch + k*FRAME;
++		if (!s->master && trial.phase>=ROLE_QUERY && trial.phase<=ROLE_ACCEPTED &&
++		    role_due(c,trial.due)) {
++			// A rejection may have been the last payload before the instant.
++			work.c=c;
++			handle_payload(&work);
++		}
++		// The last payload may have started a fresh switch timer.
++		if (!s->master && trial.phase>=ROLE_QUERY && trial.phase<=ROLE_ACCEPTED &&
++		    role_due(c,trial.due)) {
++			if (trial.phase==ROLE_ACCEPTED && c==trial.due && !detach) {
++				promoted.gain=gains[bt_hop_connection(central,c+2)];
++				rc=role_handoff(l,fhs,&role_self,c,at,&promoted);
++				if (rc<0) break;
++				if (rc>0) { s=&promoted; goto restart_link; }
++			} else SET(ROLE_TIMEOUT,1);
++			role_complete(&trial,&host,false);
++		}
++		if (trial.phase==ROLE_ABORT) break;
++		const unsigned ch = bt_hop_connection(central, c);
++		bool again = false;         /* as central: the rendered packet is wrong */
+ 		const bool deaf = work.deaf;
+ 		if (!heard && k > START_FRAMES) return 1;
+ 		work.deaf = s->master; /* until we send */
+@@ -285,8 +332,18 @@
+ 			yielded = k;
+ 			if (!SLEEPS) vTaskDelay(1);
+ 		}
++		if (s==&promoted && !k) {
++			// The POLL response was captured by role_handoff. Reuse normal
++			// CRC/ARQ processing without taking a second, late capture.
++			work.c=c;
++			work.seq=seq;
++			work.deaf=false;
++			render_reply(&work,1);
++			work.deaf=true;
++			if ((rc=work.rc)!=0) break;
++			goto received;
++		}
+ 		if (radio_now() + 12*US > at) { work.sent = 0; continue; }
+-		const unsigned ch = bt_hop_connection(central, c);
+ 		radio_gain(gains[ch]);
+ 		if ((rc = radio_tune(2402 + ch)) != 0) break;
+ 
+@@ -305,7 +362,6 @@
+ 		uint64_t t0;
+ 		if (radio_now() > at - 8*US) { work.sent = 0; l->stats.late_slots++; continue; }
+ 		const uint32_t *words;
+-		bool again = false;         /* as central: the rendered packet is wrong */
+ 		if (deaf) {
+ 			work.sent = 0;
+ 			work.deaf = true;
+@@ -361,6 +417,7 @@
+ #endif
+ 			if (l->rx_gain < 0) gains[ch] = adapt(gains[ch], packet.amp, packet.synced);
+ 			l->stats.rx_gain = gains[ch];
++received:
+ 			if (!packet.found) {
+ 				l->stats.missed_slots++;
+ 				if (!s->master) continue;
+@@ -424,6 +481,8 @@
+ 			render_reply(&work, slots);
+ 			if ((rc = work.rc) != 0) break;
+ 		}
++		// A refused or expired request must never be transmitted later.
++		if (trial.phase==ROLE_ABORT) break;
+ 		const struct bt_header resp = work.resp;
+ 		const size_t pending = host.count;
+ 		const bool detached = size && llid == 3 && data[0] >> 1 == LMP_DETACH;
+@@ -703,6 +762,7 @@
+ 		.lap = (mac[3] << 16) | (mac[4] << 8) | mac[5],
+ 		.sr = 1, .class_of_device = l->class_of_device,
+ 	};
++	role_self=fhs;
+ 	const uint32_t addr = ((fhs.uap & 15u) << 24) | fhs.lap;
+ 	const uint8_t gain = l->rx_gain >= 0 ? l->rx_gain : SCAN_GAIN;
+ 	uint64_t yielded = radio_now(), turned = yielded;

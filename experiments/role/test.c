@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include <assert.h>
+#include <errno.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "radio.h"
+#include "role.h"
+#include "timing.h"
+#include "spp_ring.h"
+#include "spp_packet.h"
+#include "bt_br/bt_gfsk.h"
+#include "bt_br/bt_rx.h"
+static void stamp_acl(uint8_t llid,uint8_t type,uint32_t elapsed) {}
+
+uint32_t trace[TRACE_COUNT];
+radio_time_t pending_radio;
+uint64_t radio_slept;
+static void vTaskDelay(int ticks) { assert(0); }
+#include "loop.h"
+
+static const struct bt_fhs old={.lap=0x8bc40d,.nap=0xabcd,.uap=0x54,.lt_addr=3};
+static const struct bt_fhs local={.lap=0x345678,.uap=0x12,.nap=0xbeef,.lt_addr=1};
+static const uint8_t host_request[]={51<<1};
+static const uint8_t accepted[]={7,19}, refused[]={9,19,0x21};
+static const uint8_t features[]={39<<1,0x28,4,0,0,0,0,0,0};
+static const uint8_t offset[]={105,0,0,0x78,0x56,0x34,0x12,0xef,0xbe};
+
+static void negotiation(void) {
+    struct bt_host h={0};
+    struct role_trial r={0};
+    uint32_t wrap=ROLE_CLOCK_MASK-3;
+    assert(role_lmp(&r,&h,&local,wrap,host_request,1));
+    assert(r.phase==ROLE_QUERY && h.count==1 && h.queue[0].data[0]==79);
+    bt_host_ack(&h);
+    uint8_t reply[9]={81,0x28};
+    assert(role_lmp(&r,&h,&local,wrap,reply,8) && !h.count);
+    assert(role_lmp(&r,&h,&local,wrap,reply,9));
+    assert(h.count==2 && !memcmp(h.queue[1].data,offset,sizeof offset));
+    assert(h.queue[2].len==5 && h.queue[2].data[0]==39);
+    assert(!role_due(wrap,r.due) && role_due(r.due,r.due));
+    assert(r.due==2*ROLE_LEAD_SLOTS-4);
+    assert(role_lmp(&r,&h,&local,0,host_request,1) && h.count==2);
+    const uint8_t wrong[]={6,19};
+    assert(!role_lmp(&r,&h,&local,0,wrong,2) && r.phase==ROLE_REQUEST);
+    struct role_trial cancel=r;
+    struct bt_host queued=h;
+    const uint8_t offset_rejected[]={9,52,0x21};
+    assert(role_lmp(&cancel,&queued,&local,0,offset_rejected,3) && cancel.phase==ROLE_ABORT);
+    bt_host_ack(&h);
+    bt_host_ack(&h);
+    assert(role_lmp(&r,&h,&local,0,accepted,2) && r.phase==ROLE_ACCEPTED);
+    assert(role_lmp(&r,&h,&local,0,refused,3) && r.phase==ROLE_FALLBACK);
+    r=(struct role_trial){.known=true,.features=ROLE_BITS};
+    h=(struct bt_host){.count=BT_HOST_QUEUE-1};
+    assert(role_lmp(&r,&h,&local,0,host_request,1));
+    assert(r.phase==ROLE_FALLBACK && h.count==BT_HOST_QUEUE && GET(ROLE_FULL));
+}
+
+// Fake one bound peer on a deterministic clock. Radio input is modulated
+// baseband samples, output is decoded from the driver's actual staged bits.
+enum scenario { OK, REFUSE, UNSUPPORTED, NO_ID, NO_ACK, DROP_FIRST, NO_REPLY, DELAYED, PENDING, OFFSET };
+static enum scenario mode;
+static int skew_samples;
+static bool name_reply;
+static unsigned staged_mhz,rx_mhz;
+static uint8_t staged[400];
+static size_t length;
+static uint64_t now;
+static const uint64_t epoch0=10ULL*FRAME;
+static const uint32_t clock0=ROLE_CLOCK_MASK-63; // switch crosses clock wrap
+static bool requested, answered, complete, promoted, setup;
+static unsigned hid_sent, hid_acked;
+// Peer setup, both inbound L2CAP channels, both config exchanges and a
+// 54-byte DS3 input split across two full DH1s. Each PDU waits for ARQN.
+static const struct { uint8_t kind,llid,len,p[27]; } inbound[]={
+    {BT_TYPE_DM1,3,1,{99}},
+    {BT_TYPE_DH1,2,12,{8,0,1,0,2,1,4,0,0x11,0,80,0}},
+    {BT_TYPE_DH1,2,12,{8,0,1,0,2,2,4,0,0x13,0,81,0}},
+    {BT_TYPE_DH1,2,12,{8,0,1,0,4,3,4,0,64,0}},
+    {BT_TYPE_DH1,2,14,{10,0,1,0,5,1,6,0,64,0}},
+    {BT_TYPE_DH1,2,12,{8,0,1,0,4,4,4,0,65,0}},
+    {BT_TYPE_DH1,2,14,{10,0,1,0,5,2,6,0,65,0}},
+    {BT_TYPE_DH1,2,27,{50,0,65,0,0xa1,1,[8]=64,[11]=22,[14]=47}},
+    {BT_TYPE_DH1,1,27,{[26]=0xa5}},
+};
+static void changed(bool open,const uint8_t peer[6]) { (void)open; (void)peer; }
+static void ready(void) {}
+static uint32_t instant;
+static int last_tx;
+static unsigned sent,confirmed;
+uint64_t radio_now(void) { return now; }
+void radio_sleep_until(uint32_t t) { (void)t; }
+void radio_gain(int g) { assert(g>=0 && g<=RADIO_GAIN_MAX); }
+int radio_tune(unsigned mhz) { rx_mhz=mhz; return 0; }
+int radio_stage_long(const uint8_t *head,const uint8_t *raw,size_t n,unsigned mhz) {
+    abort();
+}
+int radio_stage(const uint8_t *bits,size_t n,unsigned mhz) {
+    assert(n<=sizeof staged);
+    memcpy(staged,bits,n);
+    length=n;
+    staged_mhz=mhz;
+    return 0;
+}
+static unsigned slot(uint64_t t) { return (t-epoch0+SLOT/2)/SLOT; }
+static uint32_t clk(unsigned s) { return (clock0+2*s)&ROLE_CLOCK_MASK; }
+int radio_send(uint64_t t,unsigned next) {
+    unsigned s=slot(t);
+    assert(t>=now+RADIO_LEAD_US*US && (int)s>last_tx);
+    last_tx=s;
+    assert(s<400);
+    rx_mhz=next;
+    now=t+length*US;
+    const struct bt_fhs *net=(s%2 || !GET(ROLE_ID)) ? &old : &local;
+    assert(staged_mhz==role_mhz(net,clk(s)));
+    uint8_t ac[68];
+    bt_id_packet(net->lap,ac);
+    assert(!memcmp(staged,ac,sizeof ac));
+    struct bt_header header;
+    bool ok;
+    uint8_t seed=(clk(s)>>1)&63;
+    bt_decode_header(staged+72,seed,net->uap,&header,&ok,NULL);
+    assert(ok && header.lt_addr==net->lt_addr);
+    if (net==&old && header.arqn) confirmed=sent;
+    if (net==&local && header.arqn) hid_acked=hid_sent;
+    if (header.type==BT_TYPE_FHS) {
+        struct bt_fhs got;
+        assert(instant==clk(s) || GET(ROLE_FHS));
+        assert(length==366 && net==&old);
+        assert(bt_decode_page_fhs(staged+72,length-72,seed,old.uap,&got));
+        assert(got.lap==local.lap && got.uap==local.uap && got.nap==local.nap);
+        assert(got.lt_addr==1 && got.clk27_2==(clk(s)>>2));
+    } else if (header.type==BT_TYPE_POLL) {
+        assert(net==&local && (GET(ROLE_ACK) || !header.arqn));
+    } else if (header.type==BT_TYPE_DM1) {
+        uint8_t llid,data[32];
+        size_t n;
+        assert(bt_decode_acl(staged+72,length-72,&header,net->uap,seed,&llid,data,&n,&ok));
+        assert(ok && llid==3);
+        if (data[0]==79) assert(mode==DELAYED);
+        else if (data[0]==4) {
+            assert(net==&local && mode==PENDING && !answered);
+            name_reply=true;
+        } else if (data[0]==80) assert(n==9 && (data[1]&ROLE_BITS)==ROLE_BITS);
+        else if (data[0]==105) assert(n==9 && !memcmp(data,offset,n));
+        else if (data[0]==39) {
+            assert(n==5 && !requested);
+            requested=true;
+            instant=(data[1]|data[2]<<8|data[3]<<16|(uint32_t)data[4]<<24)<<1;
+            assert(!(instant&3) && ((instant-clk(s))&ROLE_CLOCK_MASK)>=64);
+        } else if (data[0]==6) {
+            assert(n==2 && data[1]==51 && !answered);
+            promoted=net==&local;
+            answered=true;
+            if (!promoted) complete=true;
+        } else if (data[0]==98) {
+            assert(answered && promoted && n==1);
+            setup=true;
+        } else assert(data[0]==72 || data[0]==90);
+    }
+    if (GET(ROLE_INPUTS)) complete=true;
+    return complete ? -ECANCELED : 0;
+}
+static uint32_t samples[PACKET_SAMPLES] __attribute__((aligned(16)));
+static void synthesize(uint64_t at) {
+    unsigned s=slot(at);
+    uint8_t bits[400];
+    size_t n;
+    memset(samples,0,sizeof samples);
+    if ((s&1) && !GET(ROLE_ID)) {
+        assert(rx_mhz==role_mhz(&old,clk(s)));
+        if (mode==NO_ID || (mode==DROP_FIRST && GET(ROLE_FHS)==1)) return;
+        n=bt_id_packet(old.lap,bits);
+    } else {
+        const struct bt_fhs *net=(s&1) ? &local : &old;
+        assert(rx_mhz==role_mhz(net,clk(s)));
+        if ((s&1) && (mode==NO_ACK || (mode==DROP_FIRST && GET(ROLE_POLLS)==1))) return;
+        const uint8_t *p=NULL;
+        uint8_t unsupported[9]={78}, response[9]={81,ROLE_BITS}, name[]={2,0};
+        size_t len=0;
+        uint8_t seq=1;
+        uint8_t kind=net==&old ? BT_TYPE_POLL : BT_TYPE_NULL, llid=3;
+        if (net==&local && setup && hid_acked<sizeof inbound/sizeof *inbound) {
+            kind=inbound[hid_acked].kind;
+            llid=inbound[hid_acked].llid;
+            len=inbound[hid_acked].len;
+            p=inbound[hid_acked].p;
+            seq=1^(hid_acked&1);
+            hid_sent=hid_acked+1;
+        } else if (mode==DELAYED && !confirmed) {
+            p=host_request; len=1; sent=1;
+        } else if (mode==DELAYED && confirmed==1) {
+            if (trial.phase==ROLE_QUERY && trial.due==clk(s+2)) {
+                p=response; len=9; seq=0; sent=2;
+            }
+        } else if (mode==PENDING && trial.phase==ROLE_ACCEPTED && trial.due==clk(s+2)) {
+            p=name; len=2; seq=0; sent=4;
+        } else if (!confirmed) { p=mode==UNSUPPORTED ? unsupported : features; len=9; sent=1; }
+        else if (confirmed==1) { p=host_request; len=1; seq=0; sent=2; }
+        else if (confirmed==2 && requested && trial.phase==ROLE_REQUEST && mode!=NO_REPLY) {
+            sent=3;
+            p=mode==REFUSE ? refused : accepted;
+            len=mode==REFUSE ? 3 : 2;
+        }
+        struct bt_header h={.lt_addr=net->lt_addr,.flow=1,.arqn=net==&old || GET(ROLE_ACK),
+                            .type=p && net==&old ? BT_TYPE_DM1 : kind,.seqn=seq};
+        n=bt_encode_packet(net->lap,net->uap,(clk(s)>>1)&63,&h,NULL,llid,p,len,bits);
+    }
+    float i[PACKET_SAMPLES],q[PACKET_SAMPLES];
+    assert(n*SPS+LEAD_SAMPLES<=PACKET_SAMPLES);
+    bt_gfsk_modulate(bits,n,SPS,0.32f,0.5f,0,1.f,i,q);
+    // A fixed response delay relative to the TX edge. A corrected capture
+    // window sees only the residual error, including on subsequent packets.
+    int shift=(s&1) ? skew_samples-(int)(at+8*US-(epoch0+s*SLOT))/RADIO_SAMPLE : 0;
+    for (size_t j=0;j<n*SPS;j++)
+        samples[LEAD_SAMPLES-8+shift+j]=((lrintf(i[j]*150)&1023)<<10)|(lrintf(q[j]*150)&1023);
+}
+int radio_capture(size_t count,uint64_t at,const uint32_t **words,uint64_t *t0,
+                  void (*work)(void *),void *arg) {
+    assert(count<=PACKET_SAMPLES && at>=now);
+    *t0=at;
+    now=at;
+    if (work) work(arg);
+    synthesize(at);
+    *words=samples;
+    now=at+count*RADIO_SAMPLE;
+    return 0;
+}
+int radio_stream(bool keep,size_t first,uint64_t at,uint64_t *t0,void (*work)(void *),
+                 radio_stream_fn_t fn,void *arg) {
+    const uint32_t *words;
+    radio_capture(PACKET_SAMPLES,at,&words,t0,work,arg);
+    fn(arg,words,0,PACKET_SAMPLES);
+    // Force a clean final-frame arrival for the two deadline tests. The
+    // ordinary cases exercise the real confidence and retransmit policy.
+    if ((mode==PENDING || mode==DELAYED) && trial.due==clk(slot(at)+2)) packet.weak=0;
+    return 0;
+}
+static void run(enum scenario which) {
+    memset(trace,0,sizeof trace);
+    // A previous connection in the same 30 s trial left diagnostics.
+    SET(ROLE_ACK,1); SET(ROLE_INPUTS,17); SET(ROLE_ID,1);
+    name_reply=false;
+    role_self=local;
+    mode=which;
+    last_tx=-1;
+    sent=confirmed=0;
+    now=0;
+    requested=answered=complete=promoted=setup=false;
+    hid_sent=hid_acked=0;
+    uint8_t input[1024]={0};
+    struct spp_link l={.rx_gain=-1,.name="test",.rx={.size=sizeof input,.buf=input},.changed=changed,.rx_ready=ready};
+    struct link_start start={.first=clock0,.epoch=epoch0,.fhs=&old,.gain=settle(SCAN_GAIN,150)};
+    int rc=link_run(&l,&start);
+    assert(rc==-ECANCELED && answered && complete);
+    assert(promoted==(mode==OK || mode==DROP_FIRST || mode>=DELAYED));
+    if (mode==PENDING) assert(name_reply);
+    if (mode==DELAYED) assert(!GET(ROLE_TIMEOUT));
+    assert(GET(ROLE_ACK)==promoted && GET(ROLE_INPUTS)==promoted);
+    if (promoted) {
+        assert(GET(LMP_SETUP)==1 && GET(CONTROL)==1 && GET(INTERRUPT)==1 && GET(ENABLE)==1);
+        assert(spp_ring_used(&l.rx)==49 && input[0]==1 && input[3]==64 && input[48]==0xa5);
+    }
+    assert(GET(ROLE_STATE)==(promoted?ROLE_CENTRAL:ROLE_FALLBACK));
+    if (mode==NO_ID) assert(GET(ROLE_FHS)==16 && !GET(ROLE_POLLS) && GET(ROLE_TIMEOUT)==2);
+    if (mode==NO_ACK) assert(GET(ROLE_ID)==1 && GET(ROLE_POLLS)==16 && GET(ROLE_TIMEOUT)==3);
+    if (mode==REFUSE) assert(GET(ROLE_REJECT)==0x21 && !GET(ROLE_FHS));
+    if (mode==UNSUPPORTED) assert(!requested && !GET(ROLE_FHS));
+    if (mode==DROP_FIRST) assert(GET(ROLE_FHS)==2 && GET(ROLE_POLLS)==2);
+    if (mode==NO_REPLY) assert(GET(ROLE_TIMEOUT)==1 && !GET(ROLE_FHS));
+}
+int main(void) {
+    bt_dh_init();
+    negotiation();
+    for (int i=OK;i<=NO_REPLY;i++) run(i);
+    run(DELAYED);
+    run(PENDING);
+    for (skew_samples=-16;skew_samples<=16;skew_samples+=4) run(OFFSET);
+    puts("PASS BR handoff, modulated replies at +/-1 us, wrap, late features, queue preservation, fallback and HID input");
+}

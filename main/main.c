@@ -12,6 +12,7 @@
 #include "motion.h"
 #include "idle.h"
 #include "trace.h"
+#include "timing.h"
 #include "settings.h"
 #include "actions.h"
 
@@ -21,6 +22,9 @@ void usb_start(void);
 void usb_stop(void);
 void usb_update(pad_t,const motion_t *,int64_t,const uint32_t *);
 uint32_t trace[TRACE_COUNT];
+// The radio also timestamps input in serial-only builds without USB.
+uint32_t input_us[TIMING_SLOTS];
+radio_time_t pending_radio, input_radio[TIMING_SLOTS];
 
 // Software stop returns to the console. Reset or power cycling always arms
 // the receiver. A watchdog/panic must not loop through RF initialization.
@@ -224,6 +228,14 @@ static void session(bool usb,bool rf,bool automatic) {
                 classic_spp_get_stats(&s);
                 SET(RX,s.rx_packets); SET(TX,s.tx_packets); SET(CRC,s.crc_errors); SET(LATE,s.late_slots);
                 if (!usb) {
+#ifdef DS3_ROLE_LAB
+                    printf("ROLE peer=%u state=%u features=%x instant=%u reject=%x fhs=%u id=%u poll=%u ack=%u late=%u full=%u timeout=%u central_inputs=%u\n",
+                           (unsigned)GET(PEERS),(unsigned)GET(ROLE_STATE),(unsigned)GET(ROLE_FEATURES),
+                           (unsigned)GET(ROLE_INSTANT),(unsigned)GET(ROLE_REJECT),(unsigned)GET(ROLE_FHS),
+                           (unsigned)GET(ROLE_ID),(unsigned)GET(ROLE_POLLS),(unsigned)GET(ROLE_ACK),
+                           (unsigned)GET(ROLE_LATE),(unsigned)GET(ROLE_FULL),(unsigned)GET(ROLE_TIMEOUT),
+                           (unsigned)GET(ROLE_INPUTS));
+#endif
                     printf("STAT");
                     for(int i=0;i<TRACE_COUNT;i++) printf(" %lu",(unsigned long)GET(i));
                     printf("\n");
@@ -287,7 +299,9 @@ static void session(bool usb,bool rf,bool automatic) {
     }
     if (rf) classic_spp_stop();
     if (mounted) usb_stop();
+#ifndef DS3_ROLE_LAB
     settings_commit();
+#endif
     restart(pause);
 }
 
@@ -308,6 +322,15 @@ void app_main(void) {
     }
 #endif
     settings_load();
+#ifdef DS3_ROLE_LAB
+    // No autostart, BOOT start, USB takeover or normal service commands.
+    printf("ROLE idle, R starts a 30 s radio-only trial\n");
+    for (;;) {
+        int c=command(false);
+        if (c=='R') session(false,true,false);
+        vTaskDelay(1);
+    }
+#endif
     esp_reset_reason_t reason=esp_reset_reason();
     bool automatic=reason==ESP_RST_POWERON || reason==ESP_RST_EXT || reason==ESP_RST_USB ||
                    (reason==ESP_RST_SW && pause_on_restart!=MAINTENANCE);

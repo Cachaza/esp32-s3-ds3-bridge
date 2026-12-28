@@ -1,0 +1,3 @@
+# A unified diff prefixes context (including blank and tabbed lines) with
+# a space. tools/prepare.py checks the applied code with --whitespace=error-all.
+experiments/role/link.patch whitespace=-space-before-tab,-blank-at-eol

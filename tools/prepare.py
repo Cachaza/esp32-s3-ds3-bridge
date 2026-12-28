@@ -105,3 +105,12 @@ patch(link,'const uint64_t target = at + slots*SLOT;', '''const uint64_t target 
                 COUNT(EARLY_PACKETS);
             } else COUNT(DEFERRED_PACKETS);
         }''')
+# Generate a second translation unit. Keep the original RX/TX loop byte for
+# byte identical in ordinary builds, including declaration order and branches.
+patch('CMakeLists.txt','if(IDF_TARGET STREQUAL "esp32c3")','''if(DS3_ROLE_LAB)
+    list(REMOVE_ITEM srcs src/spp_link.c)
+    list(APPEND srcs src/spp_role.c)
+endif()
+if(IDF_TARGET STREQUAL "esp32c3")''')
+shutil.copyfile(dst/link,dst/'src/spp_role.c')
+subprocess.run(['git','apply','--whitespace=error-all','--directory='+str(dst),'experiments/role/link.patch'],check=True)

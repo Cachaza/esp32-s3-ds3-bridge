@@ -1,0 +1,121 @@
+MEASURED, one pad as central (columns: p50 p95 p99 max, ms)
+  first slot to changed controls      0.874  1.368  1.373  1.380  n 703
+  first slot to complete report      12.122 13.111 13.869 18.850  n 1024
+
+MODELED, 1 pad
+  added wait for a reply slot         1.882  3.000  3.102  3.124  n 10240
+  ready to changed controls           2.831  4.070  4.431  4.498  n 7030
+  ready to complete report           14.066 15.546 16.471 20.609  n 10240
+  between complete reports           22.500 22.500 25.000 27.500  n 10230
+  longest wait per pad 3.124 ms
+  400 polls per pad per second, 78% carried no input, at most 1 report(s) waiting
+
+MODELED, 2 pads
+  added wait for a reply slot         1.874  2.999  3.101  3.124  n 40960
+  ready to changed controls           2.856  4.105  4.386  4.500  n 28120
+  ready to complete report           14.106 15.501 16.426 21.859  n 40940
+  between complete reports           22.500 22.500 25.000 30.000  n 40900
+  longest wait per pad 3.124 3.124 ms
+  400 polls per pad per second, 78% carried no input, at most 1 report(s) waiting
+
+MODELED, 4 pads
+  added wait for a reply slot         3.124  5.374  5.576  5.624  n 163840
+  ready to changed controls           4.107  6.397  6.783  7.002  n 112480
+  ready to complete report           15.346 17.752 18.484 24.359  n 163720
+  between complete reports           20.000 25.000 25.000 30.000  n 163560
+  longest wait per pad 5.624 5.624 5.624 5.624 ms
+  200 polls per pad per second, 55% carried no input, at most 1 report(s) waiting
+
+MODELED, 4 pads, reply loaded instantly
+  added wait for a reply slot         2.499  4.749  4.951  4.999  n 163840
+  ready to changed controls           3.482  5.772  6.158  6.377  n 112480
+  ready to complete report           14.721 17.127 17.859 23.734  n 163720
+  between complete reports           20.000 25.000 25.000 30.000  n 163560
+  longest wait per pad 4.999 4.999 4.999 4.999 ms
+  200 polls per pad per second, 55% carried no input, at most 1 report(s) waiting
+
+MODELED, 4 pads, reply loaded two slots ahead
+  added wait for a reply slot         3.749  5.999  6.201  6.249  n 163840
+  ready to changed controls           4.732  7.022  7.408  7.627  n 112480
+  ready to complete report           15.971 18.377 19.109 24.984  n 163720
+  between complete reports           20.000 25.000 25.000 30.000  n 163560
+  longest wait per pad 6.249 6.249 6.249 6.249 ms
+  200 polls per pad per second, 55% carried no input, at most 1 report(s) waiting
+
+MODELED, 2 pads, second fragment queued with the first
+  added wait for a reply slot         1.874  2.999  3.101  3.124  n 40960
+  ready to changed controls           2.856  4.105  4.386  4.500  n 28120
+  ready to complete report            5.355  6.609  6.884  6.989  n 40940
+  between complete reports           22.500 22.500 25.000 27.500  n 40900
+  longest wait per pad 3.124 3.124 ms
+  400 polls per pad per second, 78% carried no input, at most 1 report(s) waiting
+
+MODELED, 4 pads, second fragment queued with the first
+  added wait for a reply slot         3.124  5.374  5.576  5.624  n 163830
+  ready to changed controls           4.106  6.397  6.783  7.002  n 112470
+  ready to complete report            9.105 11.398 11.782 11.994  n 163720
+  between complete reports           20.000 25.000 25.000 30.000  n 163560
+  longest wait per pad 5.624 5.624 5.624 5.624 ms
+  200 polls per pad per second, 55% carried no input, at most 1 report(s) waiting
+
+MODELED, 2 pads, 0.44% of exchanges lost
+  added wait for a reply slot         1.879  3.010  3.112  5.681  n 40960
+  ready to changed controls           2.862  4.123  4.417  6.868  n 28120
+  ready to complete report           14.115 15.534 16.598 21.859  n 40940
+  between complete reports           22.500 22.500 25.000 30.000  n 40900
+  longest wait per pad 5.603 5.681 ms
+  400 polls per pad per second, 77% carried no input, at most 1 report(s) waiting
+
+MODELED, 4 pads, 0.44% of exchanges lost
+  added wait for a reply slot         3.136  5.396  5.599 14.916  n 163840
+  ready to changed controls           4.118  6.428  6.873 16.289  n 112480
+  ready to complete report           15.362 17.790 18.801 27.017  n 163720
+  between complete reports           20.000 25.000 25.000 35.000  n 163560
+  longest wait per pad 14.916 10.619 10.598 13.335 ms
+  200 polls per pad per second, 55% carried no input, at most 1 report(s) waiting
+
+MODELED, 2 pads, 10% of exchanges lost
+  added wait for a reply slot         2.014  4.522  5.678 11.373  n 40960
+  ready to changed controls           2.993  5.489  6.839 12.745  n 28120
+  ready to complete report           14.252 16.873 18.454 25.553  n 40940
+  between complete reports           22.500 25.000 27.500 35.000  n 40900
+  longest wait per pad 11.373 10.605 ms
+  400 polls per pad per second, 68% carried no input, at most 1 report(s) waiting
+
+MODELED, 4 pads, 10% of exchanges lost
+  added wait for a reply slot         3.439  8.559 11.333 27.299  n 163839
+  ready to changed controls           4.419  9.514 12.271 26.188  n 112479
+  ready to complete report           15.667 20.851 23.834 48.668  n 163720
+  between complete reports           20.000 30.000 30.000 55.000  n 163560
+  longest wait per pad 25.129 25.334 23.363 27.299 ms
+  200 polls per pad per second, 45% carried no input, at most 2 report(s) waiting
+
+MODELED, 4 pads, 9 frames of page scan every 1024
+  added wait for a reply slot         3.167  5.458 12.079 16.853  n 163840
+  ready to changed controls           4.144  6.507 12.682 18.219  n 112480
+  ready to complete report           15.386 17.856 19.304 24.359  n 163720
+  between complete reports           20.000 25.000 26.250 31.250  n 163560
+  longest wait per pad 16.853 16.852 16.767 16.824 ms
+  198 polls per pad per second, 55% carried no input, at most 1 report(s) waiting
+
+MODELED, 2 pads, pad 0 goes silent after 5 s
+  added wait for a reply slot         1.874  2.999  3.101  3.124  n 24940
+  ready to changed controls           2.853  4.100  4.383  4.500  n 15100
+  ready to complete report           14.105 15.501 16.426 21.851  n 24920
+  between complete reports           22.500 22.500 25.000 30.000  n 24880
+  pad 0 removed 1998 frames (2.498 s) after going silent
+  others' wait while it is silent     1.874  2.999  3.114  3.124  n 2220
+  others' wait after removal          1.874  2.999  3.095  3.124  n 13800
+  longest wait per pad 3.124 3.124 ms
+  265 polls per pad per second, 71% carried no input, at most 1 report(s) waiting
+
+MODELED, 4 pads, pad 0 goes silent after 5 s
+  added wait for a reply slot         2.682  4.966  5.493  5.624  n 131800
+  ready to changed controls           3.671  5.944  6.583  7.002  n 86440
+  ready to complete report           14.907 17.345 18.098 23.106  n 131680
+  between complete reports           22.500 25.000 26.250 30.000  n 131520
+  pad 0 removed 1996 frames (2.495 s) after going silent
+  others' wait while it is silent     3.124  5.374  5.602  5.624  n 13320
+  others' wait after removal          2.488  4.179  4.329  4.374  n 82800
+  longest wait per pad 5.624 5.624 5.624 5.624 ms
+  200 polls per pad per second, 61% carried no input, at most 1 report(s) waiting
