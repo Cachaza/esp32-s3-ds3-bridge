@@ -36,7 +36,8 @@ enum { R1_MASK=1u<<5, R2_MASK=1u<<7, PS_MASK=1u<<12 };
 typedef struct {
     bool paused, armed, ps, used, ps_tap, r2;
     uint8_t shoulders, swallowed;
-    bool dpad, swallow_hat;
+    bool dpad, swallow_hat, slots; // slots: PS+Left/Right can switch profiles
+    int8_t cycle; // set by one complete report
     uint8_t hz;
     int64_t ps_since, show_until;
 } turbo_switch_t;
@@ -46,7 +47,16 @@ typedef struct {
 enum { RATE_HOLD_US=500000, RATE_VIEW_US=1500000 };
 
 static inline uint8_t trigger_mask(const turbo_switch_t *s) {
-    return s->r2 ? R2_MASK : R1_MASK;
+    return !s->hz ? 0 : s->r2 ? R2_MASK : R1_MASK;
+}
+
+// Without Turbo or another profile, PS and its combinations pass through.
+// Finish suppressing a gesture if its feature turns off midway.
+static inline bool shortcut_active(const turbo_switch_t *s) {
+    return s->hz || s->slots || s->used || s->swallowed || s->swallow_hat;
+}
+static inline bool shortcut_hat(const turbo_switch_t *s,uint8_t hat) {
+    return (s->hz && (hat==0 || hat==4)) || (s->slots && (hat==2 || hat==6));
 }
 
 // Include residual pressure when suppressing a shortcut. Releasing PS
@@ -59,6 +69,7 @@ static inline void turbo_report(turbo_switch_t *s,pad_t raw,int64_t now) {
     bool ps=raw.buttons&PS_MASK;
     uint8_t mask=trigger_mask(s), down=shoulders(raw);
     s->ps_tap=false;
+    s->cycle=0;
     if (ps && !s->ps) s->ps_since=now;
     s->swallowed&=down;
     if (ps && (down&mask)) {
@@ -71,12 +82,13 @@ static inline void turbo_report(turbo_switch_t *s,pad_t raw,int64_t now) {
             }
         }
     }
-    // Only a new straight up/down press changes rate. Swallow the
+    // Only a new straight press changes rate or profile. Swallow the
     // whole gesture, including diagonal transitions, until centered.
     if (raw.hat==8) s->swallow_hat=false;
-    else if (ps && !s->dpad && (raw.hat==0 || raw.hat==4)) {
+    else if (ps && !s->dpad && shortcut_hat(s,raw.hat)) {
         s->used=s->swallow_hat=true;
-        if (s->armed && s->hz) {
+        if (s->armed && (raw.hat==2 || raw.hat==6)) s->cycle=raw.hat==2 ? 1 : -1;
+        else if (s->armed) {
             s->show_until=now+RATE_VIEW_US;
             if (raw.hat==0 && s->hz<MAX_HZ) s->hz++;
             if (raw.hat==4 && s->hz>1) s->hz--;
@@ -105,7 +117,7 @@ static inline pad_t turbo_source(const turbo_switch_t *s,pad_t raw) {
     if (raw.buttons&PS_MASK) hide|=trigger_mask(s)&~s->shoulders;
     raw.buttons&=~hide;
     if (hide&R2_MASK) raw.r2=0;
-    if (s->swallow_hat || ((raw.buttons&PS_MASK) && !s->dpad && (raw.hat==0 || raw.hat==4)))
+    if (s->swallow_hat || ((raw.buttons&PS_MASK) && !s->dpad && shortcut_hat(s,raw.hat)))
         raw.hat=8;
     raw.buttons&=~PS_MASK;
     if (s->ps_tap) raw.buttons|=PS_MASK;
@@ -232,7 +244,8 @@ static inline void tune_stick(uint8_t *x,uint8_t *y,const profile_t *p,int i) {
     *y=limit_axis(128+lroundf((*y-128)*k));
 }
 
-static inline pad_t transform(pad_t raw,const profile_t *p,int16_t yaw) {
+// Stages add output destinations to whatever the map selects.
+static inline pad_t transform_map(pad_t raw,const profile_t *p,const uint8_t *map,uint16_t stages,int16_t yaw) {
     pad_t out=raw;
     tune_stick(&out.x,&out.y,p,0);
     tune_stick(&out.rx,&out.ry,p,1);
@@ -241,10 +254,10 @@ static inline pad_t transform(pad_t raw,const profile_t *p,int16_t yaw) {
         out.rx=limit_axis(out.rx+(p->invert?1:-1)*yaw*p->gain*127/144000);
     static const uint8_t dir[]={1,3,2,6,4,12,8,9,0};
     unsigned down=(raw.buttons&4095) | (dir[raw.hat]<<12);
-    unsigned mapped=0;
-    uint8_t pressure[2]={0};
+    unsigned mapped=stages;
+    uint8_t pressure[2]={stages&(1u<<6) ? 255 : 0,stages&(1u<<7) ? 255 : 0};
     for (int src=0;src<16;src++) {
-        unsigned dest=p->map[src];
+        unsigned dest=map[src];
         if (dest==16) continue;
         bool pressed=(down>>src)&1;
         uint8_t v=pressed?255:0;
@@ -263,6 +276,9 @@ static inline pad_t transform(pad_t raw,const profile_t *p,int16_t yaw) {
     out.buttons=(raw.buttons&4096) | (mapped&4095);
     out.hat=pad_hat(mapped>>12);
     return out;
+}
+static inline pad_t transform(pad_t raw,const profile_t *p,int16_t yaw) {
+    return transform_map(raw,p,p->map,0,yaw);
 }
 
 static inline uint16_t tune_motors(uint16_t v,const profile_t *p,pad_t raw) {

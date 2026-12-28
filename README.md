@@ -1,5 +1,7 @@
 # Turn an ESP32-S3 into a wireless USB gamepad receiver
 
+> **v0.3.0 development branch.** Try three onboard profiles, button toggles, Shift mappings, two-stage triggers, quick reset, stick calibration and rumble notifications. [See the controls and setup notes](https://github.com/Cachaza/s3-studio/blob/develop/v0.3.0/docs/profiles.md). These changes still need hardware testing. The downloads below are for the latest public release.
+
 My PS3 controller wouldn’t connect to my Mac over Bluetooth. I had a DualShock 3, an ESP32-S3 and a game I wanted to play. So I turned the board into a wireless receiver.
 
 **Plug the ESP32-S3 into your computer. Press PS. Play wirelessly.** The controller talks to the board over Bluetooth Classic. Your computer sees a USB DualShock 4. You can leave Bluetooth on the computer turned off.

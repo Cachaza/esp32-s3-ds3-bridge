@@ -13,6 +13,7 @@
 #include "idle.h"
 #include "trace.h"
 #include "settings.h"
+#include "actions.h"
 
 extern int16_t phy_get_tsens_value(void);
 void probe(void);
@@ -24,7 +25,9 @@ uint32_t trace[TRACE_COUNT];
 // Software stop returns to the console. Reset or power cycling always arms
 // the receiver. A watchdog/panic must not loop through RF initialization.
 static RTC_NOINIT_ATTR uint32_t pause_on_restart;
-enum { MAINTENANCE=0x4453334d, LINK_LOSS_US=2500000, NEUTRAL_US=100000 };
+// Estimated pulse: long enough to feel, and over four 22.5 ms DS3 reports.
+// One refresh interval, so a pulse needs no more than one refresh.
+enum { MAINTENANCE=0x4453334d, LINK_LOSS_US=2500000, NEUTRAL_US=100000, NOTIFY_US=NEUTRAL_US };
 static uint8_t addr[6];
 
 static int command(bool listening) {
@@ -50,12 +53,13 @@ static void restart(bool pause) {
 // Coalesce USB effects at the measured DS3 report cadence. Refresh finite
 // motor commands until stopped, at most one supervision interval without
 // host updates. A fresh zero command takes priority over refresh.
-static void feedback(int64_t now,bool live,const profile_t *profile,pad_t raw,const turbo_switch_t *sw) {
+static void feedback(int64_t now,bool live,const profile_t *profile,pad_t raw,const turbo_switch_t *sw,bool pulse) {
     static uint32_t seen, sent;
     static int64_t updated, refresh;
     uint32_t version=GET(MOTOR_WRITES);
     if (version!=seen) { seen=version; updated=now; }
     uint32_t desired=live && now-updated<LINK_LOSS_US ? tune_motors(GET(MOTOR_VALUE),profile,raw) : 0;
+    if (live && pulse) desired|=1; // small motor, on top of any game effect
     bool refresh_motors=desired && now>=refresh;
     // The LEDs and rumble share a report. A steady LED needs no refresh.
     if (live && sw->hz && GET(LED_READY)) {
@@ -67,6 +71,10 @@ static void feedback(int64_t now,bool live,const profile_t *profile,pad_t raw,co
         sent=desired;
         refresh=now+NEUTRAL_US;
     }
+}
+
+static pad_t shortcut_source(const turbo_switch_t *s,pad_t pad) {
+    return shortcut_active(s) ? turbo_source(s,pad) : pad;
 }
 
 static void session(bool usb,bool rf,bool automatic) {
@@ -85,7 +93,13 @@ static void session(bool usb,bool rf,bool automatic) {
     pad_t pad=NEUTRAL, out=NEUTRAL;
     uint8_t battery=0xff;
     uint32_t pver=settings_version();
-    profile_t profile=settings_current();
+    preset_t preset=settings_preset();
+    profile_t profile=preset.base;
+    extra_t extra=preset.extra;
+    actions_t actions=ACTIONS_RESET;
+    uint16_t shown_latched=0;
+    bool shown_shift=false, switched=false;
+    int64_t notify_until=0;
     motion_t motion={0};
     gyro_t gyro={0};
     idle_t idle={0};
@@ -120,7 +134,11 @@ static void session(bool usb,bool rf,bool automatic) {
         uint32_t ver=settings_version();
         if (ver!=pver) {
             pver=ver;
-            profile=settings_current();
+            preset=settings_preset();
+            profile=preset.base;
+            extra=preset.extra;
+            notify_until=switched && extra.notify ? now+NOTIFY_US : 0;
+            switched=false;
             shortcut.paused=false;
             shortcut.hz=turbo_hz(&profile);
             shortcut.r2=(profile.turbo&TURBO_R2)!=0;
@@ -129,12 +147,18 @@ static void session(bool usb,bool rf,bool automatic) {
             anchor=NEUTRAL;
             // Finish swallowing a shortcut even if Studio disables Turbo
             // while PS or the triggering button is still down.
-            if (!shortcut.hz && !shortcut.used && !shortcut.swallowed && !shortcut.swallow_hat)
-                shortcut=(turbo_switch_t){0};
+            if (!shortcut_active(&shortcut)) shortcut=(turbo_switch_t){0};
+            // Release latches. Evaluate held triggers with the new settings.
+            actions=ACTIONS_RESET;
+            actions_report(&actions,&profile,&extra,shortcut_source(&shortcut,pad));
+            shown_latched=0;
+            shown_shift=false;
+            settings_indicators(0,false);
             dirty_out=true;
         }
         if (rf) {
             if (got==sizeof(r)) {
+                shortcut.slots=settings_multiple();
                 do {
                     if (r[0]==CONTROL_TAG) {
                         // Only an established live session can use controls
@@ -143,27 +167,35 @@ static void session(bool usb,bool rf,bool automatic) {
                             controls_at=unpack_controls(r);
                             if (map_ds3(&pad,r,sizeof(r))) {
                                 early=dirty_out=true;
-                                if (pad_active(pad)) idle.last_input=now;
+                                actions_report(&actions,&profile,&extra,shortcut_source(&shortcut,pad));
+                                if (pad_active(calibrate(pad,&extra))) idle.last_input=now;
                             }
                         }
                         continue;
                     }
                     if (!map_ds3(&pad,r,sizeof(r))) continue;
                     early=false;
-                    if (shortcut.hz || shortcut.used || shortcut.swallowed || shortcut.swallow_hat) {
+                    if (shortcut_active(&shortcut)) {
+                        uint8_t hz=shortcut.hz;
+                        bool paused=shortcut.paused;
                         turbo_report(&shortcut,pad,now);
-                        if (!shortcut.hz) shortcut.paused=false;
-                    }
+                        if (extra.notify && (hz!=shortcut.hz || paused!=shortcut.paused))
+                            notify_until=now+NOTIFY_US;
+                    } else shortcut=(turbo_switch_t){0};
+                    actions_report(&actions,&profile,&extra,shortcut_source(&shortcut,pad));
                     if (!first) first=now;
                     fresh=now;
                     battery=r[30];
                     motion=motion_decode(&gyro,r);
-                    idle_report(&idle,now,pad,&motion);
+                    idle_report(&idle,now,calibrate(pad,&extra),&motion);
                     for (int i=0;i<4;i++) SET(MOTION_X+i,motion.raw[i]);
                     COUNT(MAPPED);
                     dirty_out=true;
-                } while (classic_spp_read(r,sizeof(r),0)==sizeof(r));
+                    if (shortcut.cycle && settings_cycle(shortcut.cycle)) switched=true;
+                } while (!switched && classic_spp_read(r,sizeof(r),0)==sizeof(r));
             }
+            // Load the new profile before sending or reading anything else.
+            if (switched && settings_version()!=pver) continue;
             bool connected=classic_spp_is_connected();
             live=connected && fresh && now-fresh<=NEUTRAL_US;
             if (!live) { early=false; pad=NEUTRAL; motion=(motion_t){0}; }
@@ -175,8 +207,15 @@ static void session(bool usb,bool rf,bool automatic) {
                 shortcut.show_until=0;
                 fire=(fire_t){.held=fire.held};
                 anchor=NEUTRAL;
+                actions=ACTIONS_RESET;
+                notify_until=0;
             }
-            feedback(now,live,&profile,pad,&shortcut);
+            if (actions.latched!=shown_latched || actions.shifted!=shown_shift) {
+                shown_latched=actions.latched;
+                shown_shift=actions.shifted;
+                settings_indicators(shown_latched,shown_shift);
+            }
+            feedback(now,live,&profile,with_toggles(&actions,&extra,pad),&shortcut,now<notify_until);
             if (now>=next) {
                 int temp10=10*phy_get_tsens_value()-temperature_sensor_ll_load_calib_param();
                 SET(TEMP10,temp10);
@@ -216,8 +255,7 @@ static void session(bool usb,bool rf,bool automatic) {
         if (mounted || (usb && (!rf || (live && GET(LED_READY))))) {
             // Run on the USB retry tick too. Turbo edges do not count as
             // wireless reports or physical activity.
-            bool filter=shortcut.hz || shortcut.used || shortcut.swallowed || shortcut.swallow_hat;
-            pad_t source=filter ? turbo_source(&shortcut,pad) : pad;
+            pad_t source=shortcut_source(&shortcut,pad);
             uint8_t rate=shortcut.paused ? 0 : shortcut.hz;
             // An early fragment can cancel a burst before its full report.
             if ((pad.buttons&PS_MASK) && fire.remaining) shortcut.used=true;
@@ -227,9 +265,10 @@ static void session(bool usb,bool rf,bool automatic) {
                                            pad.buttons&PS_MASK,now,fresh);
             if (dirty_out || pressed!=firing) {
                 firing=pressed;
+                if (live) source=actions_source(&actions,&extra,source);
                 trigger_output(&shortcut,&source,pressed);
                 if (profile.options>>LEFT_SHIFT) stabilize(&source,&anchor,&profile);
-                out=transform(source,&profile,motion.yaw);
+                out=actions_output(&actions,&profile,&extra,source,motion.yaw);
                 settings_sample(live,battery,gyro.zero!=0,pad,out,motion.yaw,GET(MAPPED),rate!=0,shortcut.hz);
                 dirty_out=false;
             }
@@ -243,7 +282,7 @@ static void session(bool usb,bool rf,bool automatic) {
     if (mounted) {
         motion=(motion_t){0};
         usb_update(NEUTRAL,&motion,esp_timer_get_time(),NULL);
-        feedback(esp_timer_get_time(),false,&profile,NEUTRAL,&shortcut);
+        feedback(esp_timer_get_time(),false,&profile,NEUTRAL,&shortcut,false);
         vTaskDelay(pdMS_TO_TICKS(20));
     }
     if (rf) classic_spp_stop();

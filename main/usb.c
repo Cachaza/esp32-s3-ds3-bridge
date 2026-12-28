@@ -40,6 +40,8 @@ static const uint8_t desc[]={
     0x85,0xd8, 0x09,9, 0x95,16, 0xb1,2,
     0x85,0xd7, 0x09,8, 0x95,60, 0xb1,2,
     0x85,0xd6, 0x09,7, 0x95,24, 0xb1,2,
+    0x85,0xda, 0x09,11, 0x95,60, 0xb1,2,
+    0x85,0xdb, 0x09,12, 0x95,60, 0xb1,2,
     0x85,0xd9, 0x09,10, 0x95,32, 0xb1,2,
     0x85,0xd3, 0x09,4, 0x95,32, 0xb1,2,
     0x85,0xd4, 0x09,5, 0x95,32, 0xb1,2,
@@ -146,6 +148,10 @@ uint8_t const *tud_hid_descriptor_report_cb(uint8_t itf){return desc;}
 uint16_t tud_hid_get_report_cb(uint8_t itf,uint8_t id,hid_report_type_t type,uint8_t *buf,uint16_t size) {
     if (type==HID_REPORT_TYPE_FEATURE) {
         if (id>=0xd5 && id<=0xd8) return timing_read(id,buf,size);
+        if ((id==PRESET_BASE || id==PRESET_EXTRA) && size>=PRESET_BYTES) {
+            settings_page(id,buf);
+            return PRESET_BYTES;
+        }
         if (id==0xd3 && size>=32) {
             profile_t p=settings_current();
             memcpy(buf,&p,sizeof(p));
@@ -154,7 +160,7 @@ uint16_t tud_hid_get_report_cb(uint8_t itf,uint8_t id,hid_report_type_t type,uin
         if (id==0xd9 && size>=32) {
             settings_read(buf);
             buf[1]=buf[29];
-            buf[2]=3; // GET only: bit 0 selects R2, bit 1 allows variable timing
+            buf[2]=7; // GET: R2, timing variation, onboard slots
             memset(buf+3,0,29);
             return 32;
         }
@@ -186,6 +192,7 @@ uint16_t tud_hid_get_report_cb(uint8_t itf,uint8_t id,hid_report_type_t type,uin
     return 0;
 }
 void tud_hid_set_report_cb(uint8_t itf,uint8_t id,hid_report_type_t type,const uint8_t *buf,uint16_t n) {
+    if (type==HID_REPORT_TYPE_FEATURE && (id==PRESET_BASE || id==PRESET_EXTRA)) settings_write(id,buf,n);
     if (type==HID_REPORT_TYPE_FEATURE && id==0xd9) settings_delivery(buf,n);
     if (type==HID_REPORT_TYPE_FEATURE && id==0xd3) settings_set(buf,n);
     if (type!=HID_REPORT_TYPE_OUTPUT) return;

@@ -1,7 +1,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include "profile.h"
+#include "actions.h"
 static void test_varied(void) {
     const int64_t start=INT64_C(4294967296)-10000;
     for (int hz=1;hz<=10;hz++) {
@@ -84,7 +84,7 @@ static void test_repeat(void) {
     puts("PASS R1 Turbo rates, first press, release, re-press, disable, stale sample and timer wrap");
 }
 static void test_switch(void) {
-    turbo_switch_t s={0};
+    turbo_switch_t s={.hz=8};
     pad_t ps=NEUTRAL, r1=NEUTRAL, both=NEUTRAL;
     ps.buttons=PS_MASK; r1.buttons=R1_MASK; both.buttons=PS_MASK|R1_MASK;
     turbo_report(&s,ps,0); // wake button
@@ -251,7 +251,158 @@ static void test_options(void) {
     }
     puts("PASS option encoding, independent stick anchors, slow sweep, endpoints, L1/L2 motor attenuation");
 }
+static void test_slots(void) {
+    turbo_switch_t s={.slots=true};
+    pad_t ps=NEUTRAL, right=NEUTRAL, p;
+    ps.buttons=right.buttons=PS_MASK; right.hat=2;
+    turbo_report(&s,right,0); // wake hold consumes without switching
+    assert(!s.cycle && turbo_source(&s,right).hat==8);
+    turbo_report(&s,NEUTRAL,0);
+    for (int hat=2;hat<=6;hat+=4) {
+        right.hat=hat;
+        turbo_report(&s,ps,0);
+        assert(turbo_source(&s,right).hat==8 && !s.cycle); // early
+        turbo_report(&s,right,0);
+        assert(s.cycle==(hat==2?1:-1));
+        turbo_report(&s,right,0);
+        assert(!s.cycle);
+        p=right; p.buttons=0; // PS released first
+        turbo_report(&s,p,0);
+        assert(turbo_source(&s,p).hat==8 && !turbo_source(&s,p).buttons);
+        turbo_report(&s,NEUTRAL,0);
+        assert(!s.ps_tap);
+        turbo_report(&s,p,0);
+        assert(turbo_source(&s,p).hat==hat);
+        turbo_report(&s,NEUTRAL,0);
+    }
+    // Without Turbo its own combinations still reach the game.
+    p=ps; p.buttons|=R1_MASK; p.hat=0;
+    turbo_report(&s,ps,0);
+    turbo_report(&s,p,0);
+    assert(turbo_source(&s,p).buttons==R1_MASK && turbo_source(&s,p).hat==0 && !s.paused);
+    // With one slot, left and right belong to the game even with Turbo.
+    s=(turbo_switch_t){.hz=8,.armed=true};
+    turbo_report(&s,ps,0);
+    turbo_report(&s,right,0);
+    assert(!s.cycle && turbo_source(&s,right).hat==right.hat);
+    s=(turbo_switch_t){0};
+    assert(!shortcut_active(&s));
+    puts("PASS PS+Left/Right once per press, wake, early, release order, single slot and Turbo off");
+}
+static void test_valid_extra(void) {
+    profile_t p=DEFAULT_PROFILE;
+    const extra_t ok=DEFAULT_EXTRA;
+    assert(valid_extra(&p,&ok));
+#define CHECK(want,change) do { extra_t e=ok; change; assert(valid_extra(&p,&e)==(want)); } while (0)
+    for (int i=0;i<16;i++) {
+        bool allowed=i<6 || (i>=8 && i<12);
+        CHECK(allowed,e.toggles[i/8]=1u<<(i%8));
+        CHECK(allowed,e.shift=i);
+        CHECK(false,e.layer[i]=17);
+        CHECK(true,e.layer[i]=16);
+    }
+    CHECK(false,e.shift=17);
+    CHECK(false,e.shift=4;e.toggles[0]=16);
+    CHECK(true,e.shift=4;e.toggles[0]=32);
+    CHECK(false,e.notify=2);
+    CHECK(true,e.stage[0]=1);
+    CHECK(false,e.stage[0]=101);
+    CHECK(false,e.action[0]=16);
+    CHECK(false,e.reset[0]=1); // no hair trigger
+    CHECK(false,e.low[1]=128);
+    CHECK(false,e.high[2]=128);
+    p.hair[0]=p.hair[1]=20;
+    CHECK(false,e.stage[0]=20);
+    CHECK(true,e.stage[0]=21;e.reset[0]=100);
+    CHECK(false,e.reset[0]=101);
+    p.turbo=8;
+    CHECK(false,e.toggles[0]=32);
+    CHECK(false,e.shift=5);
+    CHECK(true,e.toggles[0]=16;e.stage[1]=50;e.reset[1]=10);
+    p.turbo=TURBO_R2|8;
+    CHECK(true,e.toggles[0]=32;e.stage[0]=50;e.reset[0]=10);
+    CHECK(false,e.stage[1]=50);
+    CHECK(false,e.reset[1]=10);
+    p.turbo=TURBO_R2; // selected but off
+    CHECK(true,e.stage[1]=50;e.reset[1]=10);
+#undef CHECK
+    puts("PASS action limits and conflicts with shift, hair triggers, R1 Turbo and R2 Turbo");
+}
+static pad_t act(actions_t *a,const profile_t *p,const extra_t *e,pad_t raw) {
+    actions_report(a,p,e,raw);
+    pad_t out=actions_output(a,p,e,actions_source(a,e,raw),0);
+    actions_report(a,p,e,raw); // the complete copy of an early report
+    pad_t again=actions_output(a,p,e,actions_source(a,e,raw),0);
+    assert(!memcmp(&out,&again,sizeof(out)));
+    return out;
+}
+static void test_actions(void) {
+    profile_t p=DEFAULT_PROFILE;
+    extra_t e=DEFAULT_EXTRA;
+    actions_t a=ACTIONS_RESET;
+    pad_t raw=NEUTRAL, out;
+    for (int i=0;i<256;i++) {
+        raw=(pad_t){i,255-i,i,i/2,i,255-i,i%9,i*31&8191};
+        out=act(&a,&p,&e,raw);
+        assert(!memcmp(&raw,&out,sizeof(raw)));
+    }
+    // A button held across a reset cannot latch until pressed again.
+    e.toggles[0]=1; e.shift=4; e.layer[0]=9; e.layer[1]=13;
+    a=ACTIONS_RESET; raw=NEUTRAL; raw.buttons=1;
+    assert(!act(&a,&p,&e,raw).buttons);
+    assert(!act(&a,&p,&e,NEUTRAL).buttons);
+    assert(act(&a,&p,&e,raw).buttons==1);
+    assert(act(&a,&p,&e,NEUTRAL).buttons==1 && a.latched==1);
+    raw.buttons=16|2; // the layer applies to latches, and L1 is consumed
+    out=act(&a,&p,&e,raw);
+    assert(a.shifted && out.buttons==512 && out.hat==2);
+    raw.buttons=2;
+    out=act(&a,&p,&e,raw);
+    assert(!a.shifted && out.buttons==3 && out.hat==8);
+    raw.buttons=1;
+    assert(!act(&a,&p,&e,raw).buttons && !a.latched);
+    e=DEFAULT_EXTRA; e.toggles[0]=16; p.options=1<<AIM_SHIFT;
+    a=ACTIONS_RESET; act(&a,&p,&e,NEUTRAL);
+    raw.buttons=16;
+    act(&a,&p,&e,raw); act(&a,&p,&e,NEUTRAL);
+    assert(tune_motors(0x8001,&p,with_toggles(&a,&e,NEUTRAL))==0x4000);
+    act(&a,&p,&e,raw);
+    assert(tune_motors(0x8001,&p,with_toggles(&a,&e,raw))==0x8001);
+    p.options=0;
+    // Stage 2 adds to the base output at the physical threshold.
+    e=DEFAULT_EXTRA; e.stage[1]=80; e.action[1]=6; a=ACTIONS_RESET; raw=NEUTRAL;
+    raw.r2=203; raw.buttons=R2_MASK;
+    out=act(&a,&p,&e,raw); assert(out.r2==203 && !out.l2 && out.buttons==R2_MASK);
+    raw.r2=204;
+    out=act(&a,&p,&e,raw); assert(out.r2==204 && out.l2==255 && out.buttons==(64|R2_MASK));
+    e.action[1]=12;
+    raw.hat=2; out=act(&a,&p,&e,raw); assert(out.hat==1);
+    // Adaptive reset: hair 51, travel 51. Stage 2 ignores the reset.
+    p.hair[0]=20; e=DEFAULT_EXTRA; e.reset[0]=20; e.stage[0]=60; e.action[0]=2;
+    a=ACTIONS_RESET; raw=NEUTRAL;
+    static const struct { uint8_t v; bool down; } travel[]={
+        {50,0},{51,1},{255,1},{205,1},{204,0},{180,0},{230,0},{231,1},{240,1},{190,1},
+        {189,0},{60,0},{110,0},{111,1},{61,1},{60,0},{50,0},{51,1},{0,0}};
+    for (size_t i=0;i<sizeof(travel)/sizeof(*travel);i++) {
+        raw.l2=travel[i].v; raw.buttons=raw.l2?64:0;
+        out=act(&a,&p,&e,raw);
+        assert(out.l2==(travel[i].down?255:0) && !!(out.buttons&64)==travel[i].down);
+        assert(!!(out.buttons&4)==(raw.l2>=153));
+    }
+    // Reset must not interrupt gyro aim while L2 is physically held.
+    p.aim=1; raw.l2=200; raw.buttons=64; act(&a,&p,&e,raw);
+    raw.l2=100; act(&a,&p,&e,raw);
+    assert(!a.trigger[0].down);
+    assert(actions_output(&a,&p,&e,actions_source(&a,&e,raw),-1440).rx==255);
+    // Every valid calibration maps its three points exactly and in order.
+    for (int c=1;c<255;c++) for (int low=0;low<c;low+=7) for (int high=255;high>c;high-=7) {
+        assert(calibrate_axis(low,low,c,high)==0 && calibrate_axis(c,low,c,high)==128 && calibrate_axis(high,low,c,high)==255);
+        for (int v=1;v<256;v++) assert(calibrate_axis(v,low,c,high)>=calibrate_axis(v-1,low,c,high));
+    }
+    puts("PASS transparent extras, toggles, shift layer, trigger stages, adaptive reset, gyro hold and calibration");
+}
 int main(void) {
+    test_slots(); test_valid_extra(); test_actions();
     test_rate(); test_burst(); test_options(); test_r2();
     test_switch();
     test_repeat();

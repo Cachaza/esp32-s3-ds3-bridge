@@ -485,3 +485,9 @@ distributed relative to periodic sampling at that rate would wait about
 The report interval is observed on this controller and link. It is not a
 limit of Bluetooth Basic Rate, a guaranteed DS3 rate, or a button-to-screen
 measurement. A new USB transfer cannot create a new physical measurement.
+
+## Onboard profiles in v0.3.0 development builds
+
+[Studio’s protocol guide](https://github.com/Cachaza/s3-studio/blob/develop/v0.3.0/docs/protocol.md) specifies the versioned feature reports. The bank holds three profiles, one for each of the original Studio presets or any other local profile. It occupies 212 bytes before NVS overhead. Slot changes are in RAM during play. Disconnect commits the entire bank, including the selected slot. Empty slots are skipped.
+
+The controller path applies calibration before stabilization and stick curves. It uses unmodified trigger pressure for stage and reset decisions. Toggles operate on physical button edges before remapping. Shift selects the destination map. Full-press actions add game outputs independently of that map. The monitor keeps both the untouched physical report and final output. Optional notifications use an estimated 100 ms pulse, one existing rumble refresh interval. Pulse feel, calibration tolerances, HID writes and shortcut timing still need hardware validation.

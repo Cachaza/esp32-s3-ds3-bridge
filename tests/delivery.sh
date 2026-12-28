@@ -9,6 +9,7 @@ cat > "$d/delivery.c" <<'C'
 #include <stdio.h>
 #include <string.h>
 #include "settings.h"
+#include "actions.h"
 #include "trace.h"
 #include "delivery.h"
 uint32_t trace[TRACE_COUNT];
@@ -21,17 +22,23 @@ enum {ESP_OK=0,ESP_ERR_NVS_NOT_FOUND,ESP_ERR_NVS_INVALID_LENGTH,ESP_ERR_NVS_TYPE
 #define ESP_LOGE(...)
 #define ESP_LOGW(...)
 static profile_t stored;
+static uint8_t bytes[2+PRESET_SLOTS*sizeof(preset_t)];
+static bool bank_saved;
 static uint8_t persisted;
 static int profile_writes, mode_writes, commits;
 static int nvs_flash_init(void){return ESP_OK;}
 static int nvs_open(const char *ns,int mode,nvs_handle_t *h){assert(!strcmp(ns,"ds3studio"));*h=mode;return 0;}
 static int nvs_get_blob(int h,const char *key,void *p,size_t *n){
+    if (!strcmp(key,"slots1")) {
+        if (!bank_saved) return ESP_ERR_NVS_NOT_FOUND;
+        assert(*n==sizeof(bytes));memcpy(p,bytes,*n);return 0;
+    }
     assert(!strcmp(key,"profile1") && *n==32);memcpy(p,&stored,32);return 0;
 }
 static int nvs_get_u8(int h,const char *key,uint8_t *v){
     assert(!strcmp(key,"delivery"));*v=persisted;return persisted?0:ESP_ERR_NVS_NOT_FOUND;
 }
-static int nvs_set_blob(int h,const char *key,const void *p,size_t n){assert(n==sizeof(stored));memcpy(&stored,p,n);profile_writes++;return 0;}
+static int nvs_set_blob(int h,const char *key,const void *p,size_t n){assert(n==sizeof(bytes) && !strcmp(key,"slots1"));memcpy(bytes,p,n);bank_saved=true;profile_writes++;return 0;}
 static int nvs_set_u8(int h,const char *key,uint8_t v){
     assert(h==NVS_READWRITE && !strcmp(key,"delivery"));mode_writes++;persisted=v;return 0;
 }
@@ -86,6 +93,52 @@ int main(void){
     now.turbo=TURBO_R2|TURBO_VARY|8;
     restored=settings_current();
     assert(profile_writes==2 && !memcmp(&restored,&now,sizeof(now)));
+    assert(stored.turbo==0 && !settings_multiple() && !settings_cycle(1));
+    uint8_t page[60], ext[60];
+    settings_page(PRESET_BASE,page);
+    settings_page(PRESET_EXTRA,ext);
+    assert(page[0]==1 && !page[1] && page[2]==1 && !memcmp(page+10,&now,32));
+    extra_t neutral=DEFAULT_EXTRA;
+    assert(!memcmp(ext+10,&neutral,38));
+    page[1]=ext[1]=2; page[2]=ext[2]=23; // transaction
+    ext[10]=1; ext[47]=1; // Cross toggle + notifications
+    settings_write(PRESET_EXTRA,ext,60);
+    assert(!settings_multiple());
+    settings_write(PRESET_BASE,page,60);
+    assert(!settings_multiple());
+    ext[2]++;
+    settings_write(PRESET_EXTRA,ext,60);
+    assert(!settings_multiple());
+    ext[2]--;
+    settings_write(PRESET_BASE,page,60);
+    ext[47]=2;
+    settings_write(PRESET_EXTRA,ext,60);
+    assert(!settings_multiple());
+    ext[47]=1;
+    settings_write(PRESET_BASE,page,60);
+    settings_write(PRESET_EXTRA,ext,60);
+    assert(settings_slot()==2 && settings_multiple() && settings_preset().extra.notify);
+    settings_indicators(1,true);
+    uint8_t info[60];settings_page(PRESET_BASE,info);
+    assert(info[1]==2 && info[2]==5 && info[3]==1 && info[4]==1);
+    uint32_t v=settings_version();
+    settings_set(d3,32);
+    assert(v==settings_version()); // older app cannot clobber advanced options
+    settings_write(PRESET_BASE,info,60);
+    assert(settings_cycle(-1) && settings_slot()==0);
+    settings_write(PRESET_EXTRA,ext,60);
+    assert(settings_slot()==0 && settings_preset().extra.toggles[0]==0);
+    settings_page(PRESET_BASE,info);
+    assert(info[3]==0 && info[4]==0);
+    assert(settings_cycle(1) && settings_slot()==2);
+    assert(settings_cycle(1) && settings_slot()==0);
+    assert(settings_cycle(-1) && settings_slot()==2);
+    assert(profile_writes==2);
+    settings_commit();settings_load();
+    assert(settings_slot()==2 && settings_preset().extra.toggles[0]==1 && stored.turbo==0);
+    bytes[0]=PRESET_SLOTS;settings_load();settings_read(status);
+    assert(status[4]==3 && !settings_multiple() && settings_slot()==0);
+    puts("PASS atomic slot writes, migration, corrupt bank, sparse cycling and restart");
     puts("PASS R2 selection survives disconnect");
     puts("PASS R1 Turbo capability, validation and disconnect persistence");
     puts("PASS legacy settings, live mode switch, padded writes, disconnect persistence and profile isolation");
