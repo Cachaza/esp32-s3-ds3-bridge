@@ -26,6 +26,8 @@ With [S3 Studio](https://github.com/Cachaza/s3-studio), a light squeeze of R2 ca
 
 **R1 Turbo** lets you hold R1 to repeat its mapped button at 5, 8 or 10 taps per second. Release it to stop. Turbo is off by default, including on existing profiles. Use it only where the game allows repeated inputs. To try it, update both the receiver and [Studio](https://github.com/Cachaza/s3-studio/releases/latest) to v0.2.1 or later, then open **Buttons → R1 Turbo**.
 
+**Switch mid-game with firmware v0.2.2.** With a rate applied, hold **PS** and tap **R1** to pause Turbo. Do it again to resume. LED 1 shows the connection and LED 2 lights when Turbo is active. The shortcut leaves the saved rate alone. Reconnecting or applying a profile restores its setting. With Turbo off, both buttons work normally.
+
 Apply a profile, close Studio and play. The S3 handles the controls and saves your settings when you turn the pad off.
 
 ## Compatibility

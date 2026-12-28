@@ -63,7 +63,11 @@ int main(void){
     profile_t now=settings_current();
     assert(GET(COMPLETE_ONLY) && !memcmp(&now,&stored,32));
     assert(mode_writes==2 && !profile_writes && commits==2 && !settings_version());
-    assert(status[31]==1 && !now.r1_hz);
+    assert(status[31]==3 && !now.r1_hz);
+    settings_sample(true,5,true,NEUTRAL,NEUTRAL,0,1,true);
+    settings_read(status);assert(status[31]==7);
+    settings_sample(true,5,true,NEUTRAL,NEUTRAL,0,2,false);
+    settings_read(status);assert(status[31]==3);
     uint8_t d3[60]={0};
     memcpy(d3,&now,sizeof(now));
     d3[30]=9;

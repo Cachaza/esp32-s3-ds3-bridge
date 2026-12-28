@@ -122,9 +122,10 @@ static void signal_command(struct bt_host *h,unsigned op,unsigned id,const uint8
 
 // HIDP SET_REPORT output on the control channel. The small motor is
 // binary. The large motor has 8-bit force. Keep player one illuminated.
-static bool output(struct bt_host *h, uint16_t motors) {
+static bool output(struct bt_host *h, uint32_t cmd) {
+    uint16_t motors=(uint16_t)cmd;
     // Finite duration (estimated 32 x 10 ms) also stops a lost-link effect.
-    uint8_t report[37]={0x52,1,[3]=32,[4]=motors&1,[5]=32,[6]=motors>>8,[11]=2};
+    uint8_t report[37]={0x52,1,[3]=32,[4]=motors&1,[5]=32,[6]=motors>>8,[11]=(cmd&OUTPUT_TURBO)?6:2}; // LED 1 + optional LED 2
     // Field 07 DS3. Payload offsets 5 and 6 after HIDP and report ID.
 #ifdef DS3_TRIM
     if (DS3_TRIM) { report[7]=0xff; report[8]=DS3_TRIM; }
@@ -176,7 +177,7 @@ void bt_host_grant(struct bt_host *h) {
     if (!h->open || !h->led_sent || h->count) return;
     uint32_t cmd=__atomic_exchange_n(&trace[MOTOR_PENDING],0,__ATOMIC_ACQ_REL);
     if (!cmd) return;
-    if (output(h,(uint16_t)cmd)) {
+    if (output(h,cmd)) {
         COUNT(MOTOR_TX);
         if ((uint16_t)cmd) COUNT(MOTOR_ON);
     }

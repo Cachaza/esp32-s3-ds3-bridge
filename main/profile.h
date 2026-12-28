@@ -23,10 +23,49 @@ static inline bool valid_profile(const profile_t *p) {
     return true;
 }
 
+enum { R1_MASK=1u<<5, PS_MASK=1u<<12 };
+
+// Per connection. Only complete reports commit a shortcut, so an early
+// fragment and its continuation cannot flip the switch twice.
+typedef struct {
+    bool paused, armed, ps, r1, used, swallow_r1, ps_tap;
+} turbo_switch_t;
+
+static inline void turbo_report(turbo_switch_t *s,pad_t raw) {
+    bool ps=raw.buttons&PS_MASK, r1=raw.buttons&R1_MASK;
+    s->ps_tap=false;
+    if (!r1) s->swallow_r1=false;
+    if (ps && r1) {
+        s->used=true;
+        if (!s->r1) {
+            s->swallow_r1=true;
+            if (s->armed) s->paused=!s->paused;
+        }
+    }
+    if (!ps) {
+        // Ignore the PS hold that woke the controller. A solo PS tap
+        // otherwise reaches USB on release for one complete report.
+        s->ps_tap=s->armed && s->ps && !s->used;
+        s->armed=true;
+        s->used=false;
+    }
+    s->ps=ps;
+    s->r1=r1;
+}
+
+static inline pad_t turbo_source(const turbo_switch_t *s,pad_t raw) {
+    // Suppress a possible shortcut in early delivery too. Keep R1 hidden
+    // if PS is released first. Ordinary R1 presses take the normal fast path.
+    if (s->swallow_r1 || ((raw.buttons&PS_MASK) && !s->r1))
+        raw.buttons&=~R1_MASK;
+    raw.buttons&=~PS_MASK;
+    if (s->ps_tap) raw.buttons|=PS_MASK;
+    return raw;
+}
+
 // Gate the physical source before remapping. The first press goes through
 // immediately. Later presses need a complete sample since the last release.
 // At 10 taps/s each half-cycle still spans two measured 22.5 ms DS3 periods.
-enum { R1_MASK=1u<<5 };
 typedef struct {
     int64_t next, released_at;
     uint32_t half_us;

@@ -42,7 +42,42 @@ static void test_repeat(void) {
     assert(r1_step(&r,8,held,217000,216000));
     puts("PASS R1 Turbo rates, first press, release, re-press, disable, stale sample and timer wrap");
 }
+static void test_switch(void) {
+    turbo_switch_t s={0};
+    pad_t ps=NEUTRAL, r1=NEUTRAL, both=NEUTRAL;
+    ps.buttons=PS_MASK; r1.buttons=R1_MASK; both.buttons=PS_MASK|R1_MASK;
+    turbo_report(&s,ps); // wake button
+    turbo_report(&s,NEUTRAL);
+    assert(!turbo_source(&s,NEUTRAL).buttons && !s.paused);
+    turbo_report(&s,ps);
+    assert(!turbo_source(&s,ps).buttons);
+    assert(!turbo_source(&s,both).buttons && !s.paused); // early
+    turbo_report(&s,both);
+    assert(s.paused && !turbo_source(&s,both).buttons);
+    turbo_report(&s,both);
+    assert(s.paused);
+    turbo_report(&s,r1); // PS released first
+    assert(!turbo_source(&s,r1).buttons && s.paused);
+    turbo_report(&s,NEUTRAL);
+    turbo_report(&s,r1);
+    assert(turbo_source(&s,r1).buttons==R1_MASK);
+    turbo_report(&s,both); // R1 was already down
+    assert(s.paused && turbo_source(&s,both).buttons==R1_MASK);
+    turbo_report(&s,ps);
+    turbo_report(&s,both); // re-tap with PS down
+    assert(!s.paused);
+    turbo_report(&s,ps); // R1 released first
+    turbo_report(&s,NEUTRAL);
+    assert(!turbo_source(&s,NEUTRAL).buttons);
+    turbo_report(&s,ps);
+    turbo_report(&s,NEUTRAL);
+    assert(turbo_source(&s,NEUTRAL).buttons==PS_MASK);
+    turbo_report(&s,NEUTRAL);
+    assert(!turbo_source(&s,NEUTRAL).buttons);
+    puts("PASS wake, PS solo, R1 first, both release orders and repeated shortcut");
+}
 int main(void) {
+    test_switch();
     test_repeat();
     profile_t p=DEFAULT_PROFILE;
     pad_t a=NEUTRAL;

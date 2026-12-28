@@ -179,6 +179,16 @@ int main(void) {
     bt_host_ack(&h); bt_host_ack(&h); bt_host_grant(&h);
     msg=h.queue[h.head].data;
     assert(!msg[8] && !msg[10] && GET(MOTOR_TX)==2 && !GET(MOTOR_PENDING));
+    // Every output sets the full LED mask, even rumble refresh and stop.
+    for (int i=0;i<3;i++) {
+        uint16_t motor=i==1 ? 0x7c01 : 0;
+        SET(MOTOR_PENDING,OUTPUT_VALID | motor | (i<2 ? OUTPUT_TURBO : 0));
+        bt_host_ack(&h); bt_host_ack(&h); bt_host_grant(&h);
+        msg=h.queue[h.head].data;
+        assert(msg[15]==(i<2?6:2) && msg[8]==(motor&1) && msg[10]==motor>>8);
+    }
+    assert(GET(MOTOR_ON)==2);
+    puts("PASS LED 1 connection and LED 2 Turbo survive motor updates");
     gyro_t gyro={0};
     for (int i=0;i<100;i++) assert(yaw_rate(&gyro,5)==0);
     for (int i=0;i<64;i++) assert(yaw_rate(&gyro,500)==0);
