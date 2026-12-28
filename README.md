@@ -8,6 +8,8 @@ I wanted to play games on my Apple Silicon Mac with the PS3 controller I already
 
 The DualShock 3 uses Bluetooth Classic. The ESP32-S3 officially supports only Bluetooth LE, so the firmware [handles Bluetooth Classic in software](#how-the-radio-works) using the board’s built-in radio. No extra radio module, controller modifications or background app.
 
+**Have an Xbox Wireless Controller, DualShock 4, DualSense or Switch Pro?** I’ve added [two experimental receiver builds](https://github.com/Cachaza/esp32-s3-ds3-bridge/tree/controller-lab/controllers). They compile and pass simulated input tests. I only have a DualShock 3, so I’d love help testing real connections. [Tell me how far you get](https://github.com/Cachaza/esp32-s3-ds3-bridge/issues/new), even if pairing fails. PRs are welcome.
+
 ## Get connected
 
 You need a DualShock 3, an ESP32-S3 with a native USB data port and a USB data cable for each. You’ll build the [v0.1.0 firmware](https://github.com/Cachaza/esp32-s3-ds3-bridge/releases/tag/v0.1.0) from source with ESP-IDF.
@@ -73,13 +75,14 @@ The moving run had 79 radio rejections versus 23 at rest. Neither recorded a lat
 
 ## Could this become a universal Bluetooth controller adapter?
 
-**Today the receiver connects one DualShock 3 and presents it as a wired DualShock 4 over USB.** These extensions are unimplemented. You could keep the USB output and add another wireless controller, or keep the DS3 and emulate a retro console’s wired controller.
+**The hardware-tested build connects one DualShock 3 and presents it as a wired DualShock 4 over USB.** The experimental builds keep that USB output and change the wireless input. Retro console output is still a proposal.
 
 ### Other wireless controllers on Mac and PC
 
-The [Bluetooth host](link/hid_host.c) expects the DS3 to initiate the connection and uses a Sony command to start reports. A DualShock 4 (PS4) or DualSense (PS5) would need its own connection setup, report parser and rumble handling. Emulating a DS4 over USB doesn’t give the board wireless DS4 support.
+The [controller-lab branch](https://github.com/Cachaza/esp32-s3-ds3-bridge/tree/controller-lab/controllers) has two separate firmware images for testing basic controls. Neither has been tested with a physical controller.
 
-For **Xbox Wireless controllers**, check the model and firmware against [Bluepad32’s controller matrix](https://github.com/ricardoquesada/bluepad32/blob/main/docs/FAQ.md). [Some support Bluetooth Low Energy](https://news.xbox.com/en-us/2021/09/08/xbox-controller-firmware-update-rolling-out-to-insiders-starting-today/), which the [S3 supports natively](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/ble/overview.html). A BLE input driver could reuse the USB output. It wouldn’t add the proprietary Xbox Wireless protocol or make the USB output compatible with XInput-only PC games.
+* **Xbox One S and Series X/S** with compatible [BLE firmware](https://news.xbox.com/en-us/2021/09/08/xbox-controller-firmware-update-rolling-out-to-insiders-starting-today/) use the S3’s native Bluetooth LE stack. Check the [controller model](https://github.com/ricardoquesada/bluepad32/blob/main/docs/FAQ.md) first. The experiment doesn’t implement proprietary Xbox Wireless or XInput.
+* **DualShock 4, DualSense and original Switch Pro** use an experimental outbound Bluetooth Classic connection. The software radio lacks authenticated pairing and encryption. Controllers requiring either will fail before sending input. Testing where the connection stops is as useful as a successful gamepad test.
 
 ### Bluetooth adapters for PS2 and Nintendo Wii
 
