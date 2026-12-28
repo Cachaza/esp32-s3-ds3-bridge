@@ -24,9 +24,9 @@ BOOT pauses or resumes listening. Keep the paired build and backup files private
 
 With [S3 Studio](https://github.com/Cachaza/s3-studio), a light squeeze of R2 can fire a shot in one game and give you just a little throttle in another. Tune stick response, remap buttons and adjust rumble. Horizontal gyro aiming is optional.
 
-**R1 Turbo** lets you hold R1 to repeat its mapped button at 5, 8 or 10 taps per second. Release it to stop. Turbo is off by default, including on existing profiles. Use it only where the game allows repeated inputs. To try it, update both the receiver and [Studio](https://github.com/Cachaza/s3-studio/releases/latest) to v0.2.1 or later, then open **Buttons → R1 Turbo**.
+**Change R1 speed while you play.** With [Studio](https://github.com/Cachaza/s3-studio/releases/latest) and [receiver firmware](https://github.com/Cachaza/esp32-s3-ds3-bridge/releases/latest) v0.2.3, choose **Buttons → R1 Turbo**, set 1–10 taps per second and apply. Hold **PS** and tap **Up** or **Down** on the D-pad to change speed by one step. Tap **R1** while holding **PS** to pause or resume. LED 2 lights when active. Reconnecting or applying a profile restores your saved rate.
 
-**Switch mid-game with firmware v0.2.2.** With a rate applied, hold **PS** and tap **R1** to pause Turbo. Do it again to resume. LED 1 shows the connection and LED 2 lights when Turbo is active. The shortcut leaves the saved rate alone. Reconnecting or applying a profile restores its setting. With Turbo off, both buttons work normally.
+**Try a different feel.** Repeat while holding R1 or choose a three- or five-tap burst. Press PS to cancel a burst. **Rumble** can soften vibration when you hold your aim button. **Sticks** can filter small movements independently on each stick. All four features work with Studio closed. New effects default to off. Use repeated inputs only where allowed.
 
 Apply a profile, close Studio and play. The S3 handles the controls and saves your settings when you turn the pad off.
 

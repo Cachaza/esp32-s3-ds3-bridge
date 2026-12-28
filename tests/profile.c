@@ -11,7 +11,7 @@ static void test_repeat(void) {
     assert(!r1_step(&r,0,held,start,start));
     for (unsigned hz=1;hz<=255;hz++) {
         p.r1_hz=hz;
-        bool allowed=hz==5 || hz==8 || hz==10;
+        bool allowed=hz<=10;
         assert(valid_profile(&p)==allowed);
         if (!allowed) continue;
         // Count actual edges on the 1 ms retry tick across uint32 wrap.
@@ -76,7 +76,93 @@ static void test_switch(void) {
     assert(!turbo_source(&s,NEUTRAL).buttons);
     puts("PASS wake, PS solo, R1 first, both release orders and repeated shortcut");
 }
+static void test_rate(void) {
+    turbo_switch_t s={.hz=8};
+    pad_t up=NEUTRAL,ps=NEUTRAL;
+    ps.buttons=PS_MASK;
+    up=ps; up.hat=0;
+    turbo_report(&s,up);
+    assert(s.hz==8 && turbo_source(&s,up).hat==8); // wake
+    turbo_report(&s,NEUTRAL);
+    turbo_report(&s,ps);
+    assert(turbo_source(&s,up).hat==8 && s.hz==8); // early
+    turbo_report(&s,up);
+    turbo_report(&s,up);
+    assert(s.hz==9 && turbo_source(&s,up).hat==8);
+    pad_t released=up; released.buttons=1;
+    turbo_report(&s,released);
+    pad_t out=turbo_source(&s,released);
+    assert(out.buttons==1 && out.hat==8);
+    turbo_report(&s,NEUTRAL);
+    turbo_report(&s,released);
+    assert(turbo_source(&s,released).hat==0);
+    turbo_report(&s,up); // PS pressed second
+    assert(s.hz==9 && turbo_source(&s,up).hat==0);
+    for (int i=0;i<2;i++) { turbo_report(&s,ps); turbo_report(&s,up); }
+    assert(s.hz==10);
+    up.hat=4; s.paused=true;
+    for (int i=0;i<11;i++) { turbo_report(&s,ps); turbo_report(&s,up); }
+    assert(s.hz==1 && s.paused);
+    turbo_report(&s,ps); turbo_report(&s,NEUTRAL);
+    assert(turbo_source(&s,NEUTRAL).buttons==0);
+    puts("PASS rate controls, limits, pause, wake, repeated taps and release order");
+}
+static void test_burst(void) {
+    pad_t held=NEUTRAL; held.buttons=R1_MASK;
+    for (int mode=1;mode<=2;mode++) for (int hz=1;hz<=10;hz++) for(int hold=0;hold<=1;hold++) {
+        fire_t f={0};
+        bool down=false;
+        int edges=0;
+        for (int t=0;t<=5500000;t+=1000) {
+            pad_t input=hold || t<23000 ? held : NEUTRAL;
+            bool next=fire_step(&f,hz,mode,input,false,t,t/22500*22500);
+            if (next && !down) edges++;
+            down=next;
+        }
+        assert(!down && edges==(mode==1?3:5));
+        assert(!fire_step(&f,hz,mode,NEUTRAL,false,5501000,5501000));
+        assert(fire_step(&f,hz,mode,held,false,5502000,5502000));
+        assert(!fire_step(&f,hz,mode,NEUTRAL,true,5503000,5503000));
+        assert(!fire_step(&f,hz,mode,NEUTRAL,false,6503000,6503000));
+    }
+    fire_t f={0};
+    assert(fire_step(&f,10,2,held,false,0,0));
+    assert(!fire_step(&f,10,2,NEUTRAL,false,50000,0));
+    assert(!fire_step(&f,10,2,NEUTRAL,false,100000,0));
+    assert(!fire_step(&f,0,2,NEUTRAL,false,101000,101000));
+    assert(fire_step(&f,0,2,held,false,102000,102000));
+    puts("PASS 3/5 tap bursts, 1..10 Hz, re-arm, held button, cancellation and stale input");
+}
+static void test_options(void) {
+    profile_t p=DEFAULT_PROFILE;
+    for(unsigned v=0;v<=255;v++){
+        p.options=v;
+        p.r1_hz=8;
+        assert(valid_profile(&p)==((v&3)!=3 && (v&12)!=12));
+        p.r1_hz=0;
+        assert(valid_profile(&p)==(!(v&3) && (v&12)!=12));
+    }
+    pad_t raw=NEUTRAL,anchor=NEUTRAL;
+    p.options=2<<RIGHT_SHIFT;
+    raw.x=raw.rx=170; stabilize(&raw,&anchor,&p);
+    raw.x=raw.rx=172; stabilize(&raw,&anchor,&p);
+    assert(raw.x==172 && raw.rx==170);
+    raw.rx=173; stabilize(&raw,&anchor,&p); assert(raw.rx==173);
+    for(int i=0;i<256;i++) assert(stabilize_axis(i,128,0)==i);
+    assert(stabilize_axis(128,127,3)==128 && stabilize_axis(0,2,3)==0 && stabilize_axis(255,253,3)==255);
+    p.strong=80;
+    for (int i=1;i<=2;i++) {
+        p.options=i<<AIM_SHIFT;
+        raw.buttons=(i==1?16:64);
+        assert(tune_motors(0xff01,&p,raw)==0x6600);
+        assert(!tune_motors(0,&p,raw));
+        raw.buttons^=80;
+        assert(tune_motors(0xff01,&p,raw)==0xcc01);
+    }
+    puts("PASS option encoding, independent stick anchors, slow sweep, endpoints, L1/L2 motor attenuation");
+}
 int main(void) {
+    test_rate(); test_burst(); test_options();
     test_switch();
     test_repeat();
     profile_t p=DEFAULT_PROFILE;
@@ -120,7 +206,7 @@ int main(void) {
     a.buttons=1;
     assert(transform(a,&p,0).l2==255);
     p.strong=50; p.weak=0;
-    assert(tune_motors(0x8001,&p)==0x4000);
+    assert(tune_motors(0x8001,&p,NEUTRAL)==0x4000);
     p.map[3]=17; assert(!valid_profile(&p));
     // With non-contracted arithmetic, X is just above -0.5. Subtracting
     // 0.5 before truncation would turn this into an unwanted left input.

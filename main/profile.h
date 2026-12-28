@@ -7,16 +7,20 @@
 // are D-pad U/R/D/L. Destination 16 disables a button. PS is reserved.
 typedef struct {
     uint8_t version, dead[2], anti[2], curve[2], hair[2];
-    uint8_t aim, gain, invert, strong, weak, map[16], r1_hz, reserved;
+    uint8_t aim, gain, invert, strong, weak, map[16], r1_hz, options;
 } profile_t;
 _Static_assert(sizeof(profile_t)==32, "Studio wire format must be 32 bytes");
 #define DEFAULT_PROFILE ((profile_t){.version=1,.gain=100,.strong=100,.weak=1, \
     .map={0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15}})
 
+// Four two-bit options in the formerly zero byte. Zero keeps legacy behavior.
+// 10 Hz leaves two complete 22.5 ms reports per 50 ms half-cycle.
+enum { MAX_HZ=10, BURST_MASK=3, AIM_SHIFT=2, LEFT_SHIFT=4, RIGHT_SHIFT=6 };
+static inline unsigned aim_button(const profile_t *p) { return (p->options>>AIM_SHIFT)&3; }
 static inline bool valid_profile(const profile_t *p) {
     if (p->version!=1 || p->aim>2 || p->gain>200 || p->invert>1 || p->strong>100 ||
-        p->weak>1 || p->reserved ||
-        (p->r1_hz && p->r1_hz!=5 && p->r1_hz!=8 && p->r1_hz!=10)) return false;
+        p->weak>1 || p->r1_hz>MAX_HZ || aim_button(p)==3 ||
+        (p->options&BURST_MASK)==3 || (!p->r1_hz && (p->options&BURST_MASK))) return false;
     for (int i=0;i<2;i++)
         if (p->dead[i]>=100 || p->anti[i]>100 || p->curve[i]>2 || p->hair[i]>100) return false;
     for (int i=0;i<16;i++) if (p->map[i]>16) return false;
@@ -29,6 +33,8 @@ enum { R1_MASK=1u<<5, PS_MASK=1u<<12 };
 // fragment and its continuation cannot flip the switch twice.
 typedef struct {
     bool paused, armed, ps, r1, used, swallow_r1, ps_tap;
+    bool dpad, swallow_hat;
+    uint8_t hz;
 } turbo_switch_t;
 
 static inline void turbo_report(turbo_switch_t *s,pad_t raw) {
@@ -42,6 +48,17 @@ static inline void turbo_report(turbo_switch_t *s,pad_t raw) {
             if (s->armed) s->paused=!s->paused;
         }
     }
+    // Only a new straight up/down press changes rate. Swallow the
+    // whole gesture, including diagonal transitions, until centered.
+    if (raw.hat==8) s->swallow_hat=false;
+    else if (ps && !s->dpad && (raw.hat==0 || raw.hat==4)) {
+        s->used=s->swallow_hat=true;
+        if (s->armed && s->hz) {
+            if (raw.hat==0 && s->hz<MAX_HZ) s->hz++;
+            if (raw.hat==4 && s->hz>1) s->hz--;
+        }
+    }
+    s->dpad=raw.hat!=8;
     if (!ps) {
         // Ignore the PS hold that woke the controller. A solo PS tap
         // otherwise reaches USB on release for one complete report.
@@ -58,6 +75,8 @@ static inline pad_t turbo_source(const turbo_switch_t *s,pad_t raw) {
     // if PS is released first. Ordinary R1 presses take the normal fast path.
     if (s->swallow_r1 || ((raw.buttons&PS_MASK) && !s->r1))
         raw.buttons&=~R1_MASK;
+    if (s->swallow_hat || ((raw.buttons&PS_MASK) && !s->dpad && (raw.hat==0 || raw.hat==4)))
+        raw.hat=8;
     raw.buttons&=~PS_MASK;
     if (s->ps_tap) raw.buttons|=PS_MASK;
     return raw;
@@ -89,6 +108,50 @@ static inline bool r1_step(r1_repeat_t *r,uint8_t hz,pad_t raw,int64_t now,int64
         if (r->next<=now) r->next=now+r->half_us;
     }
     return r->up;
+}
+
+// A burst completes even after a short tap. Never queue another burst
+// during one, or retrigger a held button. PS cancels outstanding pulses.
+typedef struct {
+    r1_repeat_t repeat;
+    uint8_t remaining;
+    bool held;
+} fire_t;
+
+static inline bool fire_step(fire_t *f,uint8_t hz,unsigned mode,pad_t source,bool ps,int64_t now,int64_t fresh) {
+    bool held=source.buttons&R1_MASK;
+    if (!mode || !hz) {
+        f->held=held;
+        f->remaining=0;
+        bool up=r1_step(&f->repeat,hz,source,now,fresh);
+        return held && !up;
+    }
+    if (ps) f->remaining=0;
+    else if (!f->held && held && !f->remaining) f->remaining=mode==1 ? 3 : 5;
+    f->held=held;
+    if (!f->remaining) {
+        f->repeat=(r1_repeat_t){0};
+        return false;
+    }
+    source.buttons|=R1_MASK;
+    bool was_up=f->repeat.up;
+    bool up=r1_step(&f->repeat,hz,source,now,fresh);
+    if (!was_up && up && !--f->remaining) f->repeat=(r1_repeat_t){0};
+    return !up;
+}
+
+// Use a fixed anchor, not the previous raw sample. A slow sweep therefore
+// still moves. Neutral and both rails always pass through immediately.
+static inline uint8_t stabilize_axis(uint8_t v,uint8_t anchor,unsigned tolerance) {
+    if (!v || v==128 || v==255 || v>anchor+tolerance || anchor>v+tolerance) return v;
+    return anchor;
+}
+static inline void stabilize(pad_t *raw,pad_t *anchor,const profile_t *p) {
+    unsigned left=(p->options>>LEFT_SHIFT)&3, right=p->options>>RIGHT_SHIFT;
+    raw->x=anchor->x=stabilize_axis(raw->x,anchor->x,left);
+    raw->y=anchor->y=stabilize_axis(raw->y,anchor->y,left);
+    raw->rx=anchor->rx=stabilize_axis(raw->rx,anchor->rx,right);
+    raw->ry=anchor->ry=stabilize_axis(raw->ry,anchor->ry,right);
 }
 
 static inline uint8_t limit_axis(int v) { return v<0 ? 0 : v>255 ? 255 : v; }
@@ -140,6 +203,10 @@ static inline pad_t transform(pad_t raw,const profile_t *p,int16_t yaw) {
     return out;
 }
 
-static inline uint16_t tune_motors(uint16_t v,const profile_t *p) {
-    return (((v>>8)*p->strong/100)<<8) | (v&p->weak);
+static inline uint16_t tune_motors(uint16_t v,const profile_t *p,pad_t raw) {
+    unsigned aim=aim_button(p);
+    bool quiet=(aim==1 && (raw.buttons&(1u<<4))) || (aim==2 && (raw.buttons&(1u<<6)));
+    unsigned large=(v>>8)*p->strong/100;
+    // Half-strength preset. The small motor has no variable speed.
+    return quiet ? (large/2)<<8 : (large<<8) | (v&p->weak);
 }

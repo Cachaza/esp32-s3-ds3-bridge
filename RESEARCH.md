@@ -215,13 +215,17 @@ distinguish. The USB host tools sample at 8–20 ms to observe the roughly
 
 ## R1 Turbo
 
-The receiver can repeat physical R1 before button mapping. D3 byte 30 selects the rate and D4 byte 31 bit 0 advertises support. Zero preserves legacy behavior. The 5, 8 and 10 taps/s options are trial rates with equal press and release times. Even the shortest phase (50 ms) spans two measured 22.5 ms DS3 periods. The existing USB loop checks deadlines on its 1 ms retry tick. A new press after a generated release needs fresh complete input. No new wireless samples are generated.
+The receiver can repeat physical R1 before button mapping. D3 byte 30 selects the rate and D4 byte 31 bit 0 advertises support. Zero preserves legacy behavior. The 1–10 taps/s options are trial rates with equal press and release times. Even the shortest phase (50 ms) spans two measured 22.5 ms DS3 periods. The existing USB loop checks deadlines on its 1 ms retry tick. A new press after a generated release needs fresh complete input. No new wireless samples are generated.
 
 With a nonzero rate, the receiver recognizes PS + R1 before remapping. The first R1 edge while PS is held toggles a session flag on a complete report. Early fragments suppress the shortcut without toggling. R1 remains suppressed until released, including when PS comes up first. A solo PS tap reaches USB on release for one complete report. Holding PS to power off still runs on the controller. A wake press is ignored until PS comes up.
 
 DS3 output byte 11 (including HIDP and report ID) carries LED 1 for the connection and LED 2 for active Turbo. A steady LED does not require periodic commands. Motor changes carry both LED bits. D4 byte 31 bit 1 advertises the shortcut and bit 2 reports the live state. The saved D3 rate stays unchanged.
 
 Host tests drive the session loop and DS4 encoder with a held button, remapping to R2, release, re-press and signal loss. These tests establish simulated button timing only. For timing measurements of physical input, leave Turbo off.
+
+With v0.2.3, PS and a fresh cardinal Up or Down press adjust the session rate by 1 Hz on a complete report. D4 byte 31 bit 3 indicates extended settings and the high nibble reports the live rate even while paused. D3 byte 31 has four two-bit fields from low to high. They select repeat mode (hold, three or five presses), adaptive rumble (off, physical L1 or L2), left stabilization and right stabilization. The two unused mode values of 3 are invalid. Zero preserves old profiles.
+
+An optional burst finishes after release. PS cancels it. Signal loss, profile changes and disconnect discard pending repeats. The optional rumble preset halves the large motor command and mutes the binary motor during aim. Each stick can ignore changes within 1–3 raw counts of the last accepted value. This trial range uses the two bits available per stick. Start at one count for the smallest observable change on an 8-bit axis. Center and endpoints pass immediately. No future report is required. Small deliberate movements inside the band can be lost.
 
 ## Gamepad presence and applied profiles
 

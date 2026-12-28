@@ -86,10 +86,10 @@ void settings_set(const uint8_t *buf,size_t n) {
     portEXIT_CRITICAL(&mux);
 }
 
-void settings_sample(bool live,uint8_t battery,bool calibrated,pad_t raw,pad_t out,int16_t yaw,uint32_t count,bool turbo_active) {
+void settings_sample(bool live,uint8_t battery,bool calibrated,pad_t raw,pad_t out,int16_t yaw,uint32_t count,bool turbo_active,uint8_t hz) {
     _Static_assert(sizeof(pad_t)==9,"Studio input layout");
     uint8_t b[32]={1,live,battery,calibrated};
-    b[31]=live && turbo_active ? 4 : 0;
+    b[31]=live ? (hz<<4) | (turbo_active ? 4 : 0) : 0;
     memcpy(b+5,&raw,9); memcpy(b+14,&out,9);
     memcpy(b+23,&yaw,2); memcpy(b+25,&count,4);
     portENTER_CRITICAL(&mux);
@@ -102,7 +102,7 @@ void settings_delivery(const uint8_t *buf,size_t n) {
 void settings_read(uint8_t *buf) {
     portENTER_CRITICAL(&mux);
     memcpy(buf,status,sizeof(status));
-    buf[31]|=3; // Bits 0/1: R1 rate and PS shortcut. Bit 2: currently repeating when held.
+    buf[31]|=0x0b; // Rate, PS shortcut and extended options. Bit 2 is live state.
     buf[29]=GET(COMPLETE_ONLY)?NORMAL:BETA;
     buf[30]=!storage?2:buf[29]!=saved_mode;
     buf[4]=!storage?2:dirty?1:invalid?3:0;

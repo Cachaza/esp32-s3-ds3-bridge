@@ -19,7 +19,7 @@ typedef struct { int rx_packets,tx_packets,crc_errors,late_slots; } classic_spp_
 typedef unsigned TickType_t;
 static int64_t t=500;
 static int step,mounts,full,early_seen,neutral,stopped;
-static bool idle_run, rearmed, turbo, switching;
+static bool idle_run, rearmed, turbo, switching, options;
 static int taps;
 static bool down;
 // Measured 22.5 ms DS3 cadence. Check an input on the exact deadline,
@@ -29,7 +29,7 @@ static int classic_spp_start(classic_spp_config_t *c){return 0;}
 static bool classic_spp_is_connected(void){return true;}
 static void classic_spp_get_stats(classic_spp_stats_t *s){}
 static void classic_spp_stop(void){stopped++;}
-static int gpio_get_level(int pin){return switching ? step!=16 : turbo ? step!=401 : idle_run || step!=9;}
+static int gpio_get_level(int pin){return options ? step!=31 : switching ? step!=16 : turbo ? step!=401 : idle_run || step!=9;}
 static int command(bool l){return 0;}
 static int phy_get_tsens_value(void){return 40;}
 static int temperature_sensor_ll_load_calib_param(void){return 0;}
@@ -42,14 +42,30 @@ uint32_t settings_version(void){return 0;}
 profile_t settings_current(void){
     profile_t p=DEFAULT_PROFILE;
     if(turbo || switching){p.r1_hz=10; p.map[5]=7;} // physical R1 -> analog R2
+    if(options) {
+        p.r1_hz=9; p.map[5]=7;
+        p.options=1|(1<<AIM_SHIFT)|(2<<RIGHT_SHIFT);
+    }
     return p;
 }
 void settings_commit(void){}
-static void usb_start(void){mounts++;assert(step==((idle_run||turbo||switching)?1:2));}
+static void usb_start(void){mounts++;assert(step==((idle_run||turbo||switching||options)?1:2));}
 static void usb_stop(void){assert(stopped);}
 static int classic_spp_read(uint8_t *r,size_t n,int wait){
     if (!wait)return 0;
     step++;
+    if (options) {
+        t+=PERIOD/2;
+        uint8_t sample[49]={1,[6]=128,128,170+(step%3),128,[30]=5};
+        if(step==1) { sample[8]=170; SET(LED_READY,1); SET(MOTOR_VALUE,0x8001); SET(MOTOR_WRITES,1); }
+        if(step==2 || step==3) { sample[4]=1; sample[2]=16; }
+        if(step==4) sample[2]=16;
+        if(step==5) sample[3]=8;
+        if(step>=6 && step<10) sample[3]=4; // physical L1
+        if(step==2) { memset(r,0,49);pack_controls(r,sample,t); }
+        else memcpy(r,sample,49);
+        return 49;
+    }
     if (switching) {
         assert(step<=16);
         t+=PERIOD/2;
@@ -98,7 +114,12 @@ static int classic_spp_read(uint8_t *r,size_t n,int wait){
     pack_controls(r,sample,t);
     return 49;
 }
-void settings_sample(bool live,uint8_t bat,bool cal,pad_t raw,pad_t out,int16_t yaw,uint32_t count,bool turbo_active){
+void settings_sample(bool live,uint8_t bat,bool cal,pad_t raw,pad_t out,int16_t yaw,uint32_t count,bool turbo_active,uint8_t hz){
+    if(options){
+        assert(live && turbo_active && hz==(step<3?9:10));
+        assert(out.hat==8 && out.rx==170 && !(out.buttons&PS_MASK));
+        return;
+    }
     if(switching){
         assert(live && turbo_active==(step<4 || step>=12));
         assert((raw.buttons&1) && out.buttons==(step==8 || step==15 ? 129:1));
@@ -115,6 +136,13 @@ void settings_sample(bool live,uint8_t bat,bool cal,pad_t raw,pad_t out,int16_t 
     assert(live==(step!=5 && step!=6));
 }
 static void usb_update(pad_t p,const motion_t *m,int64_t now,const uint32_t *early){
+    if(options){
+        bool pressed=(step>=5 && step<10) || (step>=14 && step<19) || (step>=23 && step<28);
+        assert(p.r2==(pressed?255:0));
+        if(step==6)assert(GET(MOTOR_PENDING)==(OUTPUT_VALID|OUTPUT_TURBO|0x4000));
+        if(step==10)assert(GET(MOTOR_PENDING)==(OUTPUT_VALID|OUTPUT_TURBO|0x8001));
+        return;
+    }
     if(switching){
         assert(p.buttons==(step==16?0:step==8 || step==15?129:1));
         assert(p.r2==(step==8 || step==15?255:0));
@@ -157,6 +185,13 @@ int main(void){
     session(true,true,true);
     assert(stopped==1 && mounts==1 && early_seen==3 && full==2 && neutral==3 && GET(MAPPED)==2);
     puts("PASS early controls gated by full input, last motion preserved, abandoned prefixes time out, neutral, resumed input and BOOT");
+    step=mounts=stopped=0;
+    memset(trace,0,sizeof(trace));
+    options=true;
+    session(true,true,true);
+    assert(stopped==1 && GET(MAPPED)==29);
+    options=false;
+    puts("PASS early PS+Up suppression, live rate, 3 taps on remapped trigger, adaptive motors and stick stabilization");
     step=mounts=stopped=0;
     memset(trace,0,sizeof(trace));
     switching=true;
