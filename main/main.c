@@ -92,7 +92,7 @@ static void session(bool usb,bool rf,bool automatic) {
     fire_t fire={0};
     bool firing=false;
     pad_t anchor=NEUTRAL;
-    turbo_switch_t shortcut={.hz=profile.r1_hz};
+    turbo_switch_t shortcut={.hz=turbo_hz(&profile),.r2=(profile.turbo&TURBO_R2)!=0};
     bool released=false, pause=true, prev_live=false, dirty_out=true;
     uint32_t controls_at=0;
     bool early=false;
@@ -122,13 +122,14 @@ static void session(bool usb,bool rf,bool automatic) {
             pver=ver;
             profile=settings_current();
             shortcut.paused=false;
-            shortcut.hz=profile.r1_hz;
+            shortcut.hz=turbo_hz(&profile);
+            shortcut.r2=(profile.turbo&TURBO_R2)!=0;
             shortcut.show_until=0;
-            fire=(fire_t){.held=(pad.buttons&R1_MASK)!=0};
+            fire=(fire_t){.held=trigger_held(&shortcut,&profile,pad)};
             anchor=NEUTRAL;
             // Finish swallowing a shortcut even if Studio disables Turbo
-            // while PS or the triggering R1 is still down.
-            if (!profile.r1_hz && !shortcut.used && !shortcut.swallow_r1 && !shortcut.swallow_hat)
+            // while PS or the triggering button is still down.
+            if (!shortcut.hz && !shortcut.used && !shortcut.swallowed && !shortcut.swallow_hat)
                 shortcut=(turbo_switch_t){0};
             dirty_out=true;
         }
@@ -149,9 +150,9 @@ static void session(bool usb,bool rf,bool automatic) {
                     }
                     if (!map_ds3(&pad,r,sizeof(r))) continue;
                     early=false;
-                    if (profile.r1_hz || shortcut.used || shortcut.swallow_r1 || shortcut.swallow_hat) {
+                    if (shortcut.hz || shortcut.used || shortcut.swallowed || shortcut.swallow_hat) {
                         turbo_report(&shortcut,pad,now);
-                        if (!profile.r1_hz) shortcut.paused=false;
+                        if (!shortcut.hz) shortcut.paused=false;
                     }
                     if (!first) first=now;
                     fresh=now;
@@ -215,17 +216,17 @@ static void session(bool usb,bool rf,bool automatic) {
         if (mounted || (usb && (!rf || (live && GET(LED_READY))))) {
             // Run on the USB retry tick too. Turbo edges do not count as
             // wireless reports or physical activity.
-            bool filter=profile.r1_hz || shortcut.used || shortcut.swallow_r1 || shortcut.swallow_hat;
+            bool filter=shortcut.hz || shortcut.used || shortcut.swallowed || shortcut.swallow_hat;
             pad_t source=filter ? turbo_source(&shortcut,pad) : pad;
             uint8_t rate=shortcut.paused ? 0 : shortcut.hz;
             // An early fragment can cancel a burst before its full report.
             if ((pad.buttons&PS_MASK) && fire.remaining) shortcut.used=true;
-            bool pressed=live && fire_step(&fire,rate,profile.options&BURST_MASK,source,
+            bool pressed=live && fire_step(&fire,rate,profile.options&BURST_MASK,
+                                           trigger_held(&shortcut,&profile,source),
                                            pad.buttons&PS_MASK,now,fresh);
             if (dirty_out || pressed!=firing) {
                 firing=pressed;
-                if (pressed) source.buttons|=R1_MASK;
-                else source.buttons&=~R1_MASK;
+                trigger_output(&shortcut,&source,pressed);
                 if (profile.options>>LEFT_SHIFT) stabilize(&source,&anchor,&profile);
                 out=transform(source,&profile,motion.yaw);
                 settings_sample(live,battery,gyro.zero!=0,pad,out,motion.yaw,GET(MAPPED),rate!=0,shortcut.hz);

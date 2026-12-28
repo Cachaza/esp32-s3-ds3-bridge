@@ -63,7 +63,7 @@ int main(void){
     profile_t now=settings_current();
     assert(GET(COMPLETE_ONLY) && !memcmp(&now,&stored,32));
     assert(mode_writes==2 && !profile_writes && commits==2 && !settings_version());
-    assert(status[31]==11 && !now.r1_hz);
+    assert(status[31]==11 && !now.turbo);
     settings_sample(true,5,true,NEUTRAL,NEUTRAL,0,1,true,9);
     settings_read(status);assert(status[31]==0x9f);
     settings_sample(true,5,true,NEUTRAL,NEUTRAL,0,2,false,9);
@@ -75,11 +75,18 @@ int main(void){
     assert(!settings_version());
     d3[30]=8; d3[31]=0x96;
     settings_set(d3,60);
-    assert(settings_version()==1 && settings_current().r1_hz==8);
+    assert(settings_version()==1 && settings_current().turbo==8);
     settings_commit();settings_load();
-    now.r1_hz=8; now.options=0x96;
+    now.turbo=8; now.options=0x96;
     profile_t restored=settings_current();
     assert(profile_writes==1 && !memcmp(&restored,&now,sizeof(now)));
+    d3[30]=TURBO_R2|8;
+    settings_set(d3,32);
+    settings_commit();settings_load();
+    now.turbo=TURBO_R2|8;
+    restored=settings_current();
+    assert(profile_writes==2 && !memcmp(&restored,&now,sizeof(now)));
+    puts("PASS R2 selection survives disconnect");
     puts("PASS R1 Turbo capability, validation and disconnect persistence");
     puts("PASS legacy settings, live mode switch, padded writes, disconnect persistence and profile isolation");
 }

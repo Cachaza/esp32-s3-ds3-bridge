@@ -213,11 +213,13 @@ The 350 ms motor checks with two-second spacing make the effects easy to
 distinguish. The USB host tools sample at 8–20 ms to observe the roughly
 22 ms input cadence. These are polling intervals, not latency measurements.
 
-## R1 Turbo
+## Turbo
 
-The receiver can repeat physical R1 before button mapping. D3 byte 30 selects the rate and D4 byte 31 bit 0 advertises support. Zero preserves legacy behavior. The 1–10 taps/s options are trial rates with equal press and release times. Even the shortest phase (50 ms) spans two measured 22.5 ms DS3 periods. The existing USB loop checks deadlines on its 1 ms retry tick. A new press after a generated release needs fresh complete input. No new wireless samples are generated.
+The receiver can repeat a physical button before mapping. D3 byte 30 bits 0–6 select the rate and D4 byte 31 bit 0 advertises support. Zero preserves legacy behavior. The 1–10 taps/s options are trial rates with equal press and release times. Even the shortest phase (50 ms) spans two measured 22.5 ms DS3 periods. The existing USB loop checks deadlines on its 1 ms retry tick. A new press after a generated release needs fresh complete input. No new wireless samples are generated.
 
-With a nonzero rate, the receiver recognizes PS + R1 before remapping. The first R1 edge while PS is held toggles a session flag on a complete report. Early fragments suppress the shortcut without toggling. R1 remains suppressed until released, including when PS comes up first. A solo PS tap reaches USB on release for one complete report. Holding PS to power off still runs on the controller. A wake press is ignored until PS comes up.
+With a nonzero rate, holding PS and pressing the selected button toggles a session flag on a complete report. Early fragments suppress the shortcut without toggling. The button remains suppressed until released, including when PS comes up first.
+
+Starting in v0.2.5, D9 reads advertise R2 support in byte 2 bit 0. D3 byte 30 bit 7 selects physical R2. Zero keeps R1, including on earlier profiles. R2 repetition uses the configured hair-trigger threshold or the DS3 digital R2 bit. Each pulse updates both the digital bit and analog pressure before remapping. Pausing restores the ordinary trigger path. The shortcut consumes residual analog pressure as well as the digital bit. A solo PS tap reaches USB on release for one complete report. Holding PS to power off still runs on the controller. A wake press is ignored until PS comes up.
 
 DS3 output byte 11 (including HIDP and report ID) carries LED 1 for the connection and LED 2 for active Turbo. A steady LED does not require periodic commands. Motor changes carry both LED bits. D4 byte 31 bit 1 advertises the shortcut and bit 2 reports the live state. The saved D3 rate stays unchanged.
 

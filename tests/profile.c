@@ -4,42 +4,41 @@
 #include "profile.h"
 static void test_repeat(void) {
     profile_t p=DEFAULT_PROFILE;
-    r1_repeat_t r={0};
-    pad_t held=NEUTRAL;
-    held.buttons=R1_MASK|1;
+    repeat_t r={0};
+    bool held=true;
     const int64_t start=INT64_C(4294967296)-10000;
-    assert(!r1_step(&r,0,held,start,start));
+    assert(!repeat_step(&r,0,held,start,start));
     for (unsigned hz=1;hz<=255;hz++) {
-        p.r1_hz=hz;
-        bool allowed=hz<=10;
+        p.turbo=hz;
+        bool allowed=(hz&127)<=10;
         assert(valid_profile(&p)==allowed);
-        if (!allowed) continue;
+        if (!allowed || hz>10) continue;
         // Count actual edges on the 1 ms retry tick across uint32 wrap.
         int presses=0, releases=0;
         bool down=false;
         for (int us=0;us<1000000;us+=1000) {
             int64_t now=start+us;
-            bool next=!r1_step(&r,hz,held,now,start+us/22500*22500);
+            bool next=!repeat_step(&r,hz,held,now,start+us/22500*22500);
             if (next!=down) { if(next) presses++; else releases++; }
             down=next;
         }
         assert(presses==hz && releases==hz && !down);
-        assert(!r1_step(&r,hz,NEUTRAL,start+1000000,start+1000000));
+        assert(!repeat_step(&r,hz,false,start+1000000,start+1000000));
         assert(!r.rate);
     }
     // A held sample alone must never produce a second press after link loss.
-    assert(!r1_step(&r,10,held,0,0));
-    assert(r1_step(&r,10,held,50000,0));
-    assert(r1_step(&r,10,held,100000,0));
-    assert(!r1_step(&r,10,held,101000,101000));
-    assert(r1_step(&r,10,held,150000,150000));
-    assert(!r1_step(&r,0,held,151000,150000));
+    assert(!repeat_step(&r,10,held,0,0));
+    assert(repeat_step(&r,10,held,50000,0));
+    assert(repeat_step(&r,10,held,100000,0));
+    assert(!repeat_step(&r,10,held,101000,101000));
+    assert(repeat_step(&r,10,held,150000,150000));
+    assert(!repeat_step(&r,0,held,151000,150000));
     assert(!r.rate);
-    assert(!r1_step(&r,8,held,152000,152000));
-    assert(!r1_step(&r,8,NEUTRAL,153000,153000));
-    assert(!r1_step(&r,8,held,154000,154000));
-    assert(!r1_step(&r,8,held,216000,216000));
-    assert(r1_step(&r,8,held,217000,216000));
+    assert(!repeat_step(&r,8,held,152000,152000));
+    assert(!repeat_step(&r,8,false,153000,153000));
+    assert(!repeat_step(&r,8,held,154000,154000));
+    assert(!repeat_step(&r,8,held,216000,216000));
+    assert(repeat_step(&r,8,held,217000,216000));
     puts("PASS R1 Turbo rates, first press, release, re-press, disable, stale sample and timer wrap");
 }
 static void test_switch(void) {
@@ -116,38 +115,78 @@ static void test_rate(void) {
     puts("PASS rate controls, limits, pause, wake, repeated taps and release order");
 }
 static void test_burst(void) {
-    pad_t held=NEUTRAL; held.buttons=R1_MASK;
+    bool held=true;
     for (int mode=1;mode<=2;mode++) for (int hz=1;hz<=10;hz++) for(int hold=0;hold<=1;hold++) {
         fire_t f={0};
         bool down=false;
         int edges=0;
         for (int t=0;t<=5500000;t+=1000) {
-            pad_t input=hold || t<23000 ? held : NEUTRAL;
+            bool input=hold || t<23000;
             bool next=fire_step(&f,hz,mode,input,false,t,t/22500*22500);
             if (next && !down) edges++;
             down=next;
         }
         assert(!down && edges==(mode==1?3:5));
-        assert(!fire_step(&f,hz,mode,NEUTRAL,false,5501000,5501000));
+        assert(!fire_step(&f,hz,mode,false,false,5501000,5501000));
         assert(fire_step(&f,hz,mode,held,false,5502000,5502000));
-        assert(!fire_step(&f,hz,mode,NEUTRAL,true,5503000,5503000));
-        assert(!fire_step(&f,hz,mode,NEUTRAL,false,6503000,6503000));
+        assert(!fire_step(&f,hz,mode,false,true,5503000,5503000));
+        assert(!fire_step(&f,hz,mode,false,false,6503000,6503000));
     }
     fire_t f={0};
     assert(fire_step(&f,10,2,held,false,0,0));
-    assert(!fire_step(&f,10,2,NEUTRAL,false,50000,0));
-    assert(!fire_step(&f,10,2,NEUTRAL,false,100000,0));
-    assert(!fire_step(&f,0,2,NEUTRAL,false,101000,101000));
+    assert(!fire_step(&f,10,2,false,false,50000,0));
+    assert(!fire_step(&f,10,2,false,false,100000,0));
+    assert(!fire_step(&f,0,2,false,false,101000,101000));
     assert(fire_step(&f,0,2,held,false,102000,102000));
     puts("PASS 3/5 tap bursts, 1..10 Hz, re-arm, held button, cancellation and stale input");
+}
+static void test_r2(void) {
+    profile_t p=DEFAULT_PROFILE;
+    p.turbo=TURBO_R2|8;
+    assert(valid_profile(&p) && turbo_hz(&p)==8);
+    turbo_switch_t s={.r2=true,.hz=8};
+    pad_t pad=NEUTRAL, out;
+    turbo_report(&s,pad,0);
+    pad.buttons=PS_MASK|R1_MASK|R2_MASK; pad.r2=93;
+    out=turbo_source(&s,pad); // early
+    assert(out.buttons==R1_MASK && !out.r2 && !s.paused);
+    turbo_report(&s,pad,1);
+    turbo_report(&s,pad,2);
+    assert(s.paused);
+    pad.buttons=R1_MASK; // analog tail after PS release
+    turbo_report(&s,pad,3);
+    out=turbo_source(&s,pad);
+    assert(out.buttons==R1_MASK && !out.r2);
+    s.r2=false; // switch profiles with a shortcut still held
+    assert(!turbo_source(&s,pad).r2);
+    turbo_report(&s,NEUTRAL,4);
+    s.r2=true; pad.buttons|=R2_MASK;
+    out=turbo_source(&s,pad);
+    trigger_output(&s,&out,false);
+    assert(out.r2==93 && out.buttons==pad.buttons);
+    s.paused=false;
+    p.hair[1]=20;
+    pad.r2=50; assert(!trigger_held(&s,&p,pad));
+    pad.r2=51; assert(trigger_held(&s,&p,pad));
+    trigger_output(&s,&pad,true);
+    assert(pad.r2==255 && pad.buttons==(R1_MASK|R2_MASK));
+    p.map[7]=0;
+    out=transform(pad,&p,0);
+    assert(out.buttons==(R1_MASK|1) && !out.r2);
+    trigger_output(&s,&pad,false);
+    assert(!pad.r2 && pad.buttons==R1_MASK);
+    s.hz=0; pad.r2=47;
+    trigger_output(&s,&pad,false);
+    assert(pad.r2==47);
+    puts("PASS R2 shortcut, pressure tail, source switch, hair trigger, remap and analog passthrough");
 }
 static void test_options(void) {
     profile_t p=DEFAULT_PROFILE;
     for(unsigned v=0;v<=255;v++){
         p.options=v;
-        p.r1_hz=8;
+        p.turbo=8;
         assert(valid_profile(&p)==((v&3)!=3 && (v&12)!=12));
-        p.r1_hz=0;
+        p.turbo=0;
         assert(valid_profile(&p)==(!(v&3) && (v&12)!=12));
     }
     pad_t raw=NEUTRAL,anchor=NEUTRAL;
@@ -170,7 +209,7 @@ static void test_options(void) {
     puts("PASS option encoding, independent stick anchors, slow sweep, endpoints, L1/L2 motor attenuation");
 }
 int main(void) {
-    test_rate(); test_burst(); test_options();
+    test_rate(); test_burst(); test_options(); test_r2();
     test_switch();
     test_repeat();
     profile_t p=DEFAULT_PROFILE;

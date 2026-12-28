@@ -1,14 +1,14 @@
-# DualShock 3 wireless receiver for ESP32-S3
+# Turn an ESP32-S3 into a wireless USB receiver for your PS3 controller
 
-**Bring your PS3 controller back into the game.** One ESP32-S3 gives your DualShock 3 a wireless USB receiver with automatic reconnect, analog triggers and rumble on Mac.
+I wanted to play on my Apple Silicon Mac with the DualShock 3 I already had. I couldn’t get it to connect over Bluetooth. So I built a receiver.
 
-[**Build your receiver**](docs/setup.md) · [**Get S3 Studio**](https://github.com/Cachaza/s3-studio/releases/latest) · [Compatibility](#compatibility) · [How the radio works](#how-the-radio-works)
+**Plug the ESP32-S3 into your computer. Press PS. Play wirelessly.** The controller talks to the board over Bluetooth Classic. Your computer sees a USB DualShock 4. You can leave Bluetooth on the computer turned off.
 
-I wanted to play games on my Apple Silicon Mac with the PS3 controller I already owned. Now I press **PS** on my DualShock 3 and macOS sees a USB DualShock 4. When I turn the controller off, the player slot opens up again.
+[**Download S3 Studio for Mac, Windows or Linux**](https://github.com/Cachaza/s3-studio/releases/latest) · [Build from source](docs/setup.md) · [Compatibility](#compatibility) · [How the radio works](#how-the-radio-works)
 
-The DualShock 3 uses Bluetooth Classic. The ESP32-S3 officially supports only Bluetooth LE, so the firmware [handles Bluetooth Classic in software](#how-the-radio-works) using the board’s built-in radio. No extra radio module, controller modifications or background app.
+The surprising part is the chip. The ESP32-S3 officially supports Bluetooth LE, but the firmware runs Bluetooth Classic in software on its built-in radio. One board handles the wireless link and USB. There’s no second radio to buy, nothing to solder inside the controller and no app to keep running.
 
-**Have an Xbox Wireless Controller, DualShock 4, DualSense or Switch Pro?** I’ve added [two experimental receiver builds](https://github.com/Cachaza/esp32-s3-ds3-bridge/tree/controller-lab/controllers). They compile and pass simulated input tests. I only have a DualShock 3, so I’d love help testing real connections. [Tell me how far you get](https://github.com/Cachaza/esp32-s3-ds3-bridge/issues/new), even if pairing fails. PRs are welcome.
+I play on **macOS**. The receiver also targets **Windows and Linux** through the same USB interface. So far I’ve tested Windows input through CrossOver and Linux drivers with replayed reports. [Native PC tests are welcome](#compatibility).
 
 ## Get connected
 
@@ -19,18 +19,6 @@ You need a DualShock 3, an ESP32-S3 with a native USB data port and a USB data c
 3. **Hold PS to power off.** When the lights go out, the gamepad disappears from the Mac and frees up the player slot. Next time, just press PS.
 
 BOOT pauses or resumes listening. Keep the paired build and backup files private.
-
-## Same controller, different games
-
-With [S3 Studio](https://github.com/Cachaza/s3-studio), a light squeeze of R2 can fire a shot in one game and give you just a little throttle in another. Tune stick response, remap buttons and adjust rumble. Horizontal gyro aiming is optional.
-
-**Change R1 speed while you play.** With [Studio](https://github.com/Cachaza/s3-studio/releases/latest) and [receiver firmware](https://github.com/Cachaza/esp32-s3-ds3-bridge/releases/latest) v0.2.3, choose **Buttons → R1 Turbo**, set 1–10 taps per second and apply. Hold **PS** and tap **Up** or **Down** on the D-pad to change speed by one step. Tap **R1** while holding **PS** to pause or resume. LED 2 lights when active. Reconnecting or applying a profile restores your saved rate.
-
-**Check the rate without changing it.** With firmware v0.2.4 and Turbo configured, hold PS for half a second, then release. The player lights briefly show the rate. Add the numbers next to the lit LEDs. For example, 1 + 3 + 4 means 8 Hz. The same preview appears when you adjust speed. Afterward LED 1 shows the connection and LED 2 shows active Turbo. A short PS tap still goes through to the game.
-
-**Try a different feel.** Repeat while holding R1 or choose a three- or five-tap burst. Press PS to cancel a burst. **Rumble** can soften vibration when you hold your aim button. **Sticks** can filter small movements independently on each stick. All four features work with Studio closed. New effects default to off. Use repeated inputs only where allowed.
-
-Apply a profile, close Studio and play. The S3 handles the controls and saves your settings when you turn the pad off.
 
 ## Compatibility
 
@@ -43,6 +31,10 @@ I tested one DualShock 3 on an Apple Silicon Mac running macOS 26.6. [Apple’s 
 | Linux 6.12 arm64 in QEMU | Replayed USB reports through hid-playstation. evdev read stick motion and sent a force feedback report. |
 
 Native Windows and Linux USB testing is still open. [Here’s how to try it](docs/setup.md#diagnostics).
+
+## Make it feel right
+
+Start with the standard controls. If a stick drifts, use the [Studio monitor](https://github.com/Cachaza/s3-studio) to compare the physical stick with what the game receives. You can also remap buttons, tune trigger travel, adjust rumble or choose R1 or R2 for optional Turbo. [See the profile guide](https://github.com/Cachaza/s3-studio/blob/main/docs/profiles.md).
 
 ## How the radio works
 
@@ -114,6 +106,8 @@ Open **Receiver setup** to check GitHub for [compatible firmware](docs/setup.md#
 You can also switch input timing while playing. Normal waits for both packets. Beta uses the early delivery measured above in v0.1.0. A fresh install defaults to Normal.
 
 ## Contributing
+
+**Have an Xbox Wireless Controller, DualShock 4, DualSense or Switch Pro?** I’ve added [two experimental receiver builds](https://github.com/Cachaza/esp32-s3-ds3-bridge/tree/controller-lab/controllers). They compile and pass simulated input tests. I only have a DualShock 3, so I’d love help testing real connections. [Tell me how far you get](https://github.com/Cachaza/esp32-s3-ds3-bridge/issues/new), even if pairing fails. PRs are welcome.
 
 Have another controller or a retro console you can test with? [Open an issue](https://github.com/Cachaza/esp32-s3-ds3-bridge/issues) with the controller model, firmware version, target computer or console and the game you want to play. Mention whether you can test a build.
 

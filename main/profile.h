@@ -7,7 +7,7 @@
 // are D-pad U/R/D/L. Destination 16 disables a button. PS is reserved.
 typedef struct {
     uint8_t version, dead[2], anti[2], curve[2], hair[2];
-    uint8_t aim, gain, invert, strong, weak, map[16], r1_hz, options;
+    uint8_t aim, gain, invert, strong, weak, map[16], turbo, options;
 } profile_t;
 _Static_assert(sizeof(profile_t)==32, "Studio wire format must be 32 bytes");
 #define DEFAULT_PROFILE ((profile_t){.version=1,.gain=100,.strong=100,.weak=1, \
@@ -15,24 +15,27 @@ _Static_assert(sizeof(profile_t)==32, "Studio wire format must be 32 bytes");
 
 // Four two-bit options in the formerly zero byte. Zero keeps legacy behavior.
 // 10 Hz leaves two complete 22.5 ms reports per 50 ms half-cycle.
-enum { MAX_HZ=10, BURST_MASK=3, AIM_SHIFT=2, LEFT_SHIFT=4, RIGHT_SHIFT=6 };
+// D3 byte 30 keeps legacy R1 rates unchanged. Bit 7 selects physical R2.
+enum { TURBO_R2=0x80, MAX_HZ=10, BURST_MASK=3, AIM_SHIFT=2, LEFT_SHIFT=4, RIGHT_SHIFT=6 };
+static inline uint8_t turbo_hz(const profile_t *p) { return p->turbo & ~TURBO_R2; }
 static inline unsigned aim_button(const profile_t *p) { return (p->options>>AIM_SHIFT)&3; }
 static inline bool valid_profile(const profile_t *p) {
     if (p->version!=1 || p->aim>2 || p->gain>200 || p->invert>1 || p->strong>100 ||
-        p->weak>1 || p->r1_hz>MAX_HZ || aim_button(p)==3 ||
-        (p->options&BURST_MASK)==3 || (!p->r1_hz && (p->options&BURST_MASK))) return false;
+        p->weak>1 || turbo_hz(p)>MAX_HZ || aim_button(p)==3 ||
+        (p->options&BURST_MASK)==3 || (!turbo_hz(p) && (p->options&BURST_MASK))) return false;
     for (int i=0;i<2;i++)
         if (p->dead[i]>=100 || p->anti[i]>100 || p->curve[i]>2 || p->hair[i]>100) return false;
     for (int i=0;i<16;i++) if (p->map[i]>16) return false;
     return true;
 }
 
-enum { R1_MASK=1u<<5, PS_MASK=1u<<12 };
+enum { R1_MASK=1u<<5, R2_MASK=1u<<7, PS_MASK=1u<<12 };
 
 // Per connection. Only complete reports commit a shortcut, so an early
 // fragment and its continuation cannot flip the switch twice.
 typedef struct {
-    bool paused, armed, ps, r1, used, swallow_r1, ps_tap;
+    bool paused, armed, ps, used, ps_tap, r2;
+    uint8_t shoulders, swallowed;
     bool dpad, swallow_hat;
     uint8_t hz;
     int64_t ps_since, show_until;
@@ -42,15 +45,26 @@ typedef struct {
 // then allow a glance at the printed LED numbers after releasing the pad.
 enum { RATE_HOLD_US=500000, RATE_VIEW_US=1500000 };
 
+static inline uint8_t trigger_mask(const turbo_switch_t *s) {
+    return s->r2 ? R2_MASK : R1_MASK;
+}
+
+// Include residual pressure when suppressing a shortcut. Releasing PS
+// before R2 must never leak an analog trigger value into the game.
+static inline uint8_t shoulders(pad_t raw) {
+    return (raw.buttons&(R1_MASK|R2_MASK)) | (raw.r2 ? R2_MASK : 0);
+}
+
 static inline void turbo_report(turbo_switch_t *s,pad_t raw,int64_t now) {
-    bool ps=raw.buttons&PS_MASK, r1=raw.buttons&R1_MASK;
+    bool ps=raw.buttons&PS_MASK;
+    uint8_t mask=trigger_mask(s), down=shoulders(raw);
     s->ps_tap=false;
     if (ps && !s->ps) s->ps_since=now;
-    if (!r1) s->swallow_r1=false;
-    if (ps && r1) {
+    s->swallowed&=down;
+    if (ps && (down&mask)) {
         s->used=true;
-        if (!s->r1) {
-            s->swallow_r1=true;
+        if (!(s->shoulders&mask)) {
+            s->swallowed|=mask;
             if (s->armed) {
                 s->paused=!s->paused;
                 s->show_until=0; // show the new pause state immediately
@@ -82,14 +96,15 @@ static inline void turbo_report(turbo_switch_t *s,pad_t raw,int64_t now) {
         s->used=false;
     }
     s->ps=ps;
-    s->r1=r1;
+    s->shoulders=down;
 }
 
 static inline pad_t turbo_source(const turbo_switch_t *s,pad_t raw) {
-    // Suppress a possible shortcut in early delivery too. Keep R1 hidden
-    // if PS is released first. Ordinary R1 presses take the normal fast path.
-    if (s->swallow_r1 || ((raw.buttons&PS_MASK) && !s->r1))
-        raw.buttons&=~R1_MASK;
+    // A selector change must finish suppressing the previous shortcut.
+    uint8_t hide=s->swallowed;
+    if (raw.buttons&PS_MASK) hide|=trigger_mask(s)&~s->shoulders;
+    raw.buttons&=~hide;
+    if (hide&R2_MASK) raw.r2=0;
     if (s->swallow_hat || ((raw.buttons&PS_MASK) && !s->dpad && (raw.hat==0 || raw.hat==4)))
         raw.hat=8;
     raw.buttons&=~PS_MASK;
@@ -105,16 +120,16 @@ typedef struct {
     uint32_t half_us;
     uint8_t rate;
     bool up;
-} r1_repeat_t;
+} repeat_t;
 
-static inline bool r1_step(r1_repeat_t *r,uint8_t hz,pad_t raw,int64_t now,int64_t fresh) {
-    if (!hz || !(raw.buttons&R1_MASK)) {
-        if (r->rate) *r=(r1_repeat_t){0};
+static inline bool repeat_step(repeat_t *r,uint8_t hz,bool held,int64_t now,int64_t fresh) {
+    if (!hz || !held) {
+        if (r->rate) *r=(repeat_t){0};
         return false;
     }
     if (r->rate!=hz) {
         uint32_t half=500000u/hz; // equal press and release time
-        *r=(r1_repeat_t){.rate=hz,.half_us=half,.next=now+half};
+        *r=(repeat_t){.rate=hz,.half_us=half,.next=now+half};
     } else if (now>=r->next && (!r->up || fresh>r->released_at)) {
         r->up=!r->up;
         if (r->up) r->released_at=now;
@@ -128,31 +143,43 @@ static inline bool r1_step(r1_repeat_t *r,uint8_t hz,pad_t raw,int64_t now,int64
 // A burst completes even after a short tap. Never queue another burst
 // during one, or retrigger a held button. PS cancels outstanding pulses.
 typedef struct {
-    r1_repeat_t repeat;
+    repeat_t repeat;
     uint8_t remaining;
     bool held;
 } fire_t;
 
-static inline bool fire_step(fire_t *f,uint8_t hz,unsigned mode,pad_t source,bool ps,int64_t now,int64_t fresh) {
-    bool held=source.buttons&R1_MASK;
+static inline bool fire_step(fire_t *f,uint8_t hz,unsigned mode,bool held,bool ps,int64_t now,int64_t fresh) {
     if (!mode || !hz) {
         f->held=held;
         f->remaining=0;
-        bool up=r1_step(&f->repeat,hz,source,now,fresh);
+        bool up=repeat_step(&f->repeat,hz,held,now,fresh);
         return held && !up;
     }
     if (ps) f->remaining=0;
     else if (!f->held && held && !f->remaining) f->remaining=mode==1 ? 3 : 5;
     f->held=held;
     if (!f->remaining) {
-        f->repeat=(r1_repeat_t){0};
+        f->repeat=(repeat_t){0};
         return false;
     }
-    source.buttons|=R1_MASK;
     bool was_up=f->repeat.up;
-    bool up=r1_step(&f->repeat,hz,source,now,fresh);
-    if (!was_up && up && !--f->remaining) f->repeat=(r1_repeat_t){0};
+    bool up=repeat_step(&f->repeat,hz,true,now,fresh);
+    if (!was_up && up && !--f->remaining) f->repeat=(repeat_t){0};
     return !up;
+}
+
+static inline bool trigger_held(const turbo_switch_t *s,const profile_t *p,pad_t raw) {
+    if (s->r2 && p->hair[1]) return raw.r2*100>=255*p->hair[1];
+    return raw.buttons&trigger_mask(s);
+}
+
+// Apply pulses before remapping. Both the trigger bit and its analog axis
+// must release between pulses. Off and paused leave both untouched.
+static inline void trigger_output(const turbo_switch_t *s,pad_t *source,bool pressed) {
+    if (!s->hz || s->paused) return;
+    if (pressed) source->buttons|=trigger_mask(s);
+    else source->buttons&=~trigger_mask(s);
+    if (s->r2) source->r2=pressed ? 255 : 0;
 }
 
 // Use a fixed anchor, not the previous raw sample. A slow sweep therefore
