@@ -1,6 +1,9 @@
 """Generate the private component copy from a pinned, unmodified upstream."""
 from pathlib import Path
-import shutil, subprocess
+import argparse, shutil, subprocess
+parser=argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--controllers',action='store_true',help='prepare the separate Classic controller experiment')
+controllers=parser.parse_args().controllers
 source=Path('refs/esp32s3-classic-bt')
 rev='f0adc3366c8cab58a45f3218321f99901154dcd3'
 if not (source/".git").exists():
@@ -10,13 +13,28 @@ if subprocess.run(["git","-C",source,"rev-parse","--verify","HEAD"],capture_outp
     subprocess.run(['git','-C',source,'checkout','--detach',rev],check=True)
 if subprocess.check_output(['git','-C',source,'rev-parse','HEAD']).decode().strip()!=rev:
     raise SystemExit('Expected esp32s3-classic-bt '+rev)
-dst=Path('components/classic_spp')
-shutil.copytree(source/dst,dst,dirs_exist_ok=True)
+component=Path('components/classic_spp')
+dst=Path('controllers/radio/classic_spp') if controllers else component
+shutil.copytree(source/component,dst,dirs_exist_ok=True)
 def patch(file,old,new):
     p=dst/file
     s=p.read_text()
     if s.count(old)!=1: raise SystemExit('Upstream changed: '+old)
     p.write_text(s.replace(old,new))
+if controllers:
+    # Keep upstream central paging. No inquiry scan or inbound sessions.
+    patch('CMakeLists.txt','bt_br/src/bt_host.c','../../main/classic_host.c')
+    patch('CMakeLists.txt','PRIV_INCLUDE_DIRS src','PRIV_INCLUDE_DIRS ../../../link ../../../main src')
+    patch('bt_br/include/bt_br/bt_host.h','uint16_t peer[2];',
+          'uint16_t peer[2]; uint8_t model, pending_id, config_id[2];')
+    link='src/spp_link.c'
+    patch(link,'#include "spp_link.h"','#include "spp_link.h"\n#include "trace.h"')
+    patch(link,'/* A quarter of the time goes to inquiry scan. */',
+          'vTaskDelay(1); continue; /* Outbound only. */')
+    patch(link,'/* No FEC.', 'COUNT(LMP_SETUP);\n\t\t\t/* No FEC.')
+    patch(link,'if (s->master) {\n\t\tconst uint8_t pdu = LMP_HOST_CONNECTION',
+          'if (s->master) {\n\t\tCOUNT(PEERS);\n\t\tconst uint8_t pdu = LMP_HOST_CONNECTION')
+    raise SystemExit(0)
 patch('CMakeLists.txt','bt_br/src/bt_host.c','../../link/hid_host.c')
 patch('CMakeLists.txt','PRIV_INCLUDE_DIRS src','PRIV_INCLUDE_DIRS ../../link ../../.local src')
 patch('bt_br/include/bt_br/bt_host.h','uint16_t peer[2];','uint16_t peer[2];\n\tuint8_t config_id[2]; bool led_sent, led_confirmed;')
