@@ -139,8 +139,8 @@ static void usb_update(pad_t p,const motion_t *m,int64_t now,const uint32_t *ear
     if(options){
         bool pressed=(step>=5 && step<10) || (step>=14 && step<19) || (step>=23 && step<28);
         assert(p.r2==(pressed?255:0));
-        if(step==6)assert(GET(MOTOR_PENDING)==(OUTPUT_VALID|OUTPUT_TURBO|0x4000));
-        if(step==10)assert(GET(MOTOR_PENDING)==(OUTPUT_VALID|OUTPUT_TURBO|0x8001));
+        if(step==6)assert(GET(MOTOR_PENDING)==(OUTPUT_VALID|(10u<<OUTPUT_RATE_SHIFT)|0x4000));
+        if(step==10)assert(GET(MOTOR_PENDING)==(OUTPUT_VALID|(10u<<OUTPUT_RATE_SHIFT)|0x8001));
         return;
     }
     if(switching){
@@ -191,6 +191,13 @@ int main(void){
     session(true,true,true);
     assert(stopped==1 && GET(MAPPED)==29);
     options=false;
+    turbo_switch_t preview={.hz=8,.show_until=t+RATE_VIEW_US};
+    SET(MOTOR_VALUE,0);
+    feedback(t,true,&DEFAULT_PROFILE,NEUTRAL,&preview);
+    assert(GET(MOTOR_PENDING)==(OUTPUT_VALID|(8u<<OUTPUT_RATE_SHIFT)));
+    feedback(t+RATE_VIEW_US,true,&DEFAULT_PROFILE,NEUTRAL,&preview);
+    assert(GET(MOTOR_PENDING)==(OUTPUT_VALID|OUTPUT_TURBO));
+    feedback(t+RATE_VIEW_US,false,&DEFAULT_PROFILE,NEUTRAL,&preview);
     puts("PASS early PS+Up suppression, live rate, 3 taps on remapped trigger, adaptive motors and stick stabilization");
     step=mounts=stopped=0;
     memset(trace,0,sizeof(trace));

@@ -188,6 +188,15 @@ int main(void) {
         assert(msg[15]==(i<2?6:2) && msg[8]==(motor&1) && msg[10]==motor>>8);
     }
     assert(GET(MOTOR_ON)==2);
+    for(unsigned hz=1;hz<=10;hz++) {
+        SET(MOTOR_PENDING,OUTPUT_VALID | (hz<<OUTPUT_RATE_SHIFT) | 0x7c01);
+        bt_host_ack(&h); bt_host_ack(&h); bt_host_grant(&h);
+        msg=h.queue[h.head].data;
+        unsigned total=0;
+        for (int n=1;n<=4;n++) if(msg[15]&(1<<n)) total+=n;
+        assert(total==hz && !(msg[15]&~30) && msg[8]==1 && msg[10]==124);
+    }
+    puts("PASS all ten LED sums preserve both motor bytes");
     puts("PASS LED 1 connection and LED 2 Turbo survive motor updates");
     gyro_t gyro={0};
     for (int i=0;i<100;i++) assert(yaw_rate(&gyro,5)==0);

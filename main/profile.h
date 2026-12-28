@@ -35,17 +35,26 @@ typedef struct {
     bool paused, armed, ps, r1, used, swallow_r1, ps_tap;
     bool dpad, swallow_hat;
     uint8_t hz;
+    int64_t ps_since, show_until;
 } turbo_switch_t;
 
-static inline void turbo_report(turbo_switch_t *s,pad_t raw) {
+// UI estimates: distinguish a deliberate half-second hold from a PS tap,
+// then allow a glance at the printed LED numbers after releasing the pad.
+enum { RATE_HOLD_US=500000, RATE_VIEW_US=1500000 };
+
+static inline void turbo_report(turbo_switch_t *s,pad_t raw,int64_t now) {
     bool ps=raw.buttons&PS_MASK, r1=raw.buttons&R1_MASK;
     s->ps_tap=false;
+    if (ps && !s->ps) s->ps_since=now;
     if (!r1) s->swallow_r1=false;
     if (ps && r1) {
         s->used=true;
         if (!s->r1) {
             s->swallow_r1=true;
-            if (s->armed) s->paused=!s->paused;
+            if (s->armed) {
+                s->paused=!s->paused;
+                s->show_until=0; // show the new pause state immediately
+            }
         }
     }
     // Only a new straight up/down press changes rate. Swallow the
@@ -54,9 +63,15 @@ static inline void turbo_report(turbo_switch_t *s,pad_t raw) {
     else if (ps && !s->dpad && (raw.hat==0 || raw.hat==4)) {
         s->used=s->swallow_hat=true;
         if (s->armed && s->hz) {
+            s->show_until=now+RATE_VIEW_US;
             if (raw.hat==0 && s->hz<MAX_HZ) s->hz++;
             if (raw.hat==4 && s->hz>1) s->hz--;
         }
+    }
+    if (ps && s->armed && s->hz && !s->used && raw.hat==8 &&
+        now-s->ps_since>=RATE_HOLD_US) {
+        s->used=true; // consume the query, keep short solo PS taps intact
+        s->show_until=now+RATE_VIEW_US;
     }
     s->dpad=raw.hat!=8;
     if (!ps) {

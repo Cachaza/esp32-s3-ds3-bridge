@@ -50,7 +50,7 @@ static void restart(bool pause) {
 // Coalesce USB effects at the measured DS3 report cadence. Refresh finite
 // motor commands until stopped, at most one supervision interval without
 // host updates. A fresh zero command takes priority over refresh.
-static void feedback(int64_t now,bool live,const profile_t *profile,pad_t raw,bool turbo) {
+static void feedback(int64_t now,bool live,const profile_t *profile,pad_t raw,const turbo_switch_t *sw) {
     static uint32_t seen, sent;
     static int64_t updated, refresh;
     uint32_t version=GET(MOTOR_WRITES);
@@ -58,7 +58,10 @@ static void feedback(int64_t now,bool live,const profile_t *profile,pad_t raw,bo
     uint32_t desired=live && now-updated<LINK_LOSS_US ? tune_motors(GET(MOTOR_VALUE),profile,raw) : 0;
     bool refresh_motors=desired && now>=refresh;
     // The LEDs and rumble share a report. A steady LED needs no refresh.
-    if (live && turbo && GET(LED_READY)) desired|=OUTPUT_TURBO;
+    if (live && sw->hz && GET(LED_READY)) {
+        if (now<sw->show_until) desired|=(uint32_t)sw->hz<<OUTPUT_RATE_SHIFT;
+        else if (!sw->paused) desired|=OUTPUT_TURBO;
+    }
     if (desired!=sent || refresh_motors) {
         SET(MOTOR_PENDING,OUTPUT_VALID | desired);
         sent=desired;
@@ -120,6 +123,7 @@ static void session(bool usb,bool rf,bool automatic) {
             profile=settings_current();
             shortcut.paused=false;
             shortcut.hz=profile.r1_hz;
+            shortcut.show_until=0;
             fire=(fire_t){.held=(pad.buttons&R1_MASK)!=0};
             anchor=NEUTRAL;
             // Finish swallowing a shortcut even if Studio disables Turbo
@@ -146,7 +150,7 @@ static void session(bool usb,bool rf,bool automatic) {
                     if (!map_ds3(&pad,r,sizeof(r))) continue;
                     early=false;
                     if (profile.r1_hz || shortcut.used || shortcut.swallow_r1 || shortcut.swallow_hat) {
-                        turbo_report(&shortcut,pad);
+                        turbo_report(&shortcut,pad,now);
                         if (!profile.r1_hz) shortcut.paused=false;
                     }
                     if (!first) first=now;
@@ -167,10 +171,11 @@ static void session(bool usb,bool rf,bool automatic) {
                 // A missing report is not a physical PS release. Require a
                 // new PS press after a gap, retaining the session choice.
                 shortcut.armed=shortcut.ps=shortcut.ps_tap=false;
+                shortcut.show_until=0;
                 fire=(fire_t){.held=fire.held};
                 anchor=NEUTRAL;
             }
-            feedback(now,live,&profile,pad,profile.r1_hz && !shortcut.paused);
+            feedback(now,live,&profile,pad,&shortcut);
             if (now>=next) {
                 int temp10=10*phy_get_tsens_value()-temperature_sensor_ll_load_calib_param();
                 SET(TEMP10,temp10);
@@ -236,7 +241,7 @@ static void session(bool usb,bool rf,bool automatic) {
     if (mounted) {
         motion=(motion_t){0};
         usb_update(NEUTRAL,&motion,esp_timer_get_time(),NULL);
-        feedback(esp_timer_get_time(),false,&profile,NEUTRAL,false);
+        feedback(esp_timer_get_time(),false,&profile,NEUTRAL,&shortcut);
         vTaskDelay(pdMS_TO_TICKS(20));
     }
     if (rf) classic_spp_stop();

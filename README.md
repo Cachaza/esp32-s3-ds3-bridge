@@ -26,6 +26,8 @@ With [S3 Studio](https://github.com/Cachaza/s3-studio), a light squeeze of R2 ca
 
 **Change R1 speed while you play.** With [Studio](https://github.com/Cachaza/s3-studio/releases/latest) and [receiver firmware](https://github.com/Cachaza/esp32-s3-ds3-bridge/releases/latest) v0.2.3, choose **Buttons → R1 Turbo**, set 1–10 taps per second and apply. Hold **PS** and tap **Up** or **Down** on the D-pad to change speed by one step. Tap **R1** while holding **PS** to pause or resume. LED 2 lights when active. Reconnecting or applying a profile restores your saved rate.
 
+**Check the rate without changing it.** With firmware v0.2.4 and Turbo configured, hold PS for half a second, then release. The player lights briefly show the rate. Add the numbers next to the lit LEDs. For example, 1 + 3 + 4 means 8 Hz. The same preview appears when you adjust speed. Afterward LED 1 shows the connection and LED 2 shows active Turbo. A short PS tap still goes through to the game.
+
 **Try a different feel.** Repeat while holding R1 or choose a three- or five-tap burst. Press PS to cancel a burst. **Rumble** can soften vibration when you hold your aim button. **Sticks** can filter small movements independently on each stick. All four features work with Studio closed. New effects default to off. Use repeated inputs only where allowed.
 
 Apply a profile, close Studio and play. The S3 handles the controls and saves your settings when you turn the pad off.

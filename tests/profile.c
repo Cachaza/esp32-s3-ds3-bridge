@@ -46,33 +46,33 @@ static void test_switch(void) {
     turbo_switch_t s={0};
     pad_t ps=NEUTRAL, r1=NEUTRAL, both=NEUTRAL;
     ps.buttons=PS_MASK; r1.buttons=R1_MASK; both.buttons=PS_MASK|R1_MASK;
-    turbo_report(&s,ps); // wake button
-    turbo_report(&s,NEUTRAL);
+    turbo_report(&s,ps,0); // wake button
+    turbo_report(&s,NEUTRAL,0);
     assert(!turbo_source(&s,NEUTRAL).buttons && !s.paused);
-    turbo_report(&s,ps);
+    turbo_report(&s,ps,0);
     assert(!turbo_source(&s,ps).buttons);
     assert(!turbo_source(&s,both).buttons && !s.paused); // early
-    turbo_report(&s,both);
+    turbo_report(&s,both,0);
     assert(s.paused && !turbo_source(&s,both).buttons);
-    turbo_report(&s,both);
+    turbo_report(&s,both,0);
     assert(s.paused);
-    turbo_report(&s,r1); // PS released first
+    turbo_report(&s,r1,0); // PS released first
     assert(!turbo_source(&s,r1).buttons && s.paused);
-    turbo_report(&s,NEUTRAL);
-    turbo_report(&s,r1);
+    turbo_report(&s,NEUTRAL,0);
+    turbo_report(&s,r1,0);
     assert(turbo_source(&s,r1).buttons==R1_MASK);
-    turbo_report(&s,both); // R1 was already down
+    turbo_report(&s,both,0); // R1 was already down
     assert(s.paused && turbo_source(&s,both).buttons==R1_MASK);
-    turbo_report(&s,ps);
-    turbo_report(&s,both); // re-tap with PS down
+    turbo_report(&s,ps,0);
+    turbo_report(&s,both,0); // re-tap with PS down
     assert(!s.paused);
-    turbo_report(&s,ps); // R1 released first
-    turbo_report(&s,NEUTRAL);
+    turbo_report(&s,ps,0); // R1 released first
+    turbo_report(&s,NEUTRAL,0);
     assert(!turbo_source(&s,NEUTRAL).buttons);
-    turbo_report(&s,ps);
-    turbo_report(&s,NEUTRAL);
+    turbo_report(&s,ps,0);
+    turbo_report(&s,NEUTRAL,0);
     assert(turbo_source(&s,NEUTRAL).buttons==PS_MASK);
-    turbo_report(&s,NEUTRAL);
+    turbo_report(&s,NEUTRAL,0);
     assert(!turbo_source(&s,NEUTRAL).buttons);
     puts("PASS wake, PS solo, R1 first, both release orders and repeated shortcut");
 }
@@ -81,30 +81,38 @@ static void test_rate(void) {
     pad_t up=NEUTRAL,ps=NEUTRAL;
     ps.buttons=PS_MASK;
     up=ps; up.hat=0;
-    turbo_report(&s,up);
+    turbo_report(&s,up,0);
     assert(s.hz==8 && turbo_source(&s,up).hat==8); // wake
-    turbo_report(&s,NEUTRAL);
-    turbo_report(&s,ps);
+    turbo_report(&s,NEUTRAL,0);
+    turbo_report(&s,ps,0);
     assert(turbo_source(&s,up).hat==8 && s.hz==8); // early
-    turbo_report(&s,up);
-    turbo_report(&s,up);
+    turbo_report(&s,up,0);
+    turbo_report(&s,up,0);
     assert(s.hz==9 && turbo_source(&s,up).hat==8);
     pad_t released=up; released.buttons=1;
-    turbo_report(&s,released);
+    turbo_report(&s,released,0);
     pad_t out=turbo_source(&s,released);
     assert(out.buttons==1 && out.hat==8);
-    turbo_report(&s,NEUTRAL);
-    turbo_report(&s,released);
+    turbo_report(&s,NEUTRAL,0);
+    turbo_report(&s,released,0);
     assert(turbo_source(&s,released).hat==0);
-    turbo_report(&s,up); // PS pressed second
+    turbo_report(&s,up,0); // PS pressed second
     assert(s.hz==9 && turbo_source(&s,up).hat==0);
-    for (int i=0;i<2;i++) { turbo_report(&s,ps); turbo_report(&s,up); }
+    for (int i=0;i<2;i++) { turbo_report(&s,ps,0); turbo_report(&s,up,0); }
     assert(s.hz==10);
     up.hat=4; s.paused=true;
-    for (int i=0;i<11;i++) { turbo_report(&s,ps); turbo_report(&s,up); }
+    for (int i=0;i<11;i++) { turbo_report(&s,ps,0); turbo_report(&s,up,0); }
     assert(s.hz==1 && s.paused);
-    turbo_report(&s,ps); turbo_report(&s,NEUTRAL);
+    turbo_report(&s,ps,0); turbo_report(&s,NEUTRAL,0);
     assert(turbo_source(&s,NEUTRAL).buttons==0);
+    assert(s.show_until==RATE_VIEW_US);
+    turbo_report(&s,ps,RATE_VIEW_US);
+    turbo_report(&s,ps,RATE_VIEW_US+RATE_HOLD_US-1);
+    assert(!s.used);
+    turbo_report(&s,ps,RATE_VIEW_US+RATE_HOLD_US);
+    assert(s.used && s.show_until==2*RATE_VIEW_US+RATE_HOLD_US);
+    turbo_report(&s,NEUTRAL,RATE_VIEW_US+RATE_HOLD_US+1);
+    assert(!s.ps_tap && s.paused && s.hz==1);
     puts("PASS rate controls, limits, pause, wake, repeated taps and release order");
 }
 static void test_burst(void) {
