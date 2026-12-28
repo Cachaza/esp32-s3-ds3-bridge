@@ -1,6 +1,6 @@
-# Turn an ESP32-S3 into a wireless USB receiver for your PS3 controller
+# Turn an ESP32-S3 into a wireless USB gamepad receiver
 
-I wanted to play on my Apple Silicon Mac with the DualShock 3 I already had. I couldn’t get it to connect over Bluetooth. So I built a receiver.
+My PS3 controller wouldn’t connect to my Mac over Bluetooth. I had a DualShock 3, an ESP32-S3 and a game I wanted to play. So I turned the board into a wireless receiver.
 
 **Plug the ESP32-S3 into your computer. Press PS. Play wirelessly.** The controller talks to the board over Bluetooth Classic. Your computer sees a USB DualShock 4. You can leave Bluetooth on the computer turned off.
 
@@ -9,6 +9,16 @@ I wanted to play on my Apple Silicon Mac with the DualShock 3 I already had. I c
 The surprising part is the chip. The ESP32-S3 officially supports Bluetooth LE, but the firmware runs Bluetooth Classic in software on its built-in radio. One board handles the wireless link and USB. There’s no second radio to buy, nothing to solder inside the controller and no app to keep running.
 
 I play on **macOS**. The receiver also targets **Windows and Linux** through the same USB interface. So far I’ve tested Windows input through CrossOver and Linux drivers with replayed reports. [Native PC tests are welcome](#compatibility).
+
+## Which controllers work?
+
+| Controller | Where to start |
+| --- | --- |
+| **DualShock 3 (PS3)** | **Tested wirelessly on Apple Silicon.** [Install and pair with S3 Studio](#get-connected). |
+| Xbox Series X/S or Xbox One S with BLE firmware | [Experimental Xbox build](https://github.com/Cachaza/esp32-s3-ds3-bridge/tree/controller-lab/controllers). Scanning, BLE HID and button decoding are ready for hardware tests. |
+| DualShock 4, DualSense or original Switch Pro | [Experimental Classic build](https://github.com/Cachaza/esp32-s3-ds3-bridge/tree/controller-lab/controllers). The code can decode sample reports. Pairing and live input still need testing. |
+
+You’ll need to build the experimental firmware from source. Studio installs the PS3 receiver only. The Classic experiment lacks standard Bluetooth pairing, authentication and encryption, so some controllers may never connect. [Tell me what happens on yours](https://github.com/Cachaza/esp32-s3-ds3-bridge/issues/new), even if you only get as far as pairing.
 
 ## Get connected
 
@@ -107,7 +117,7 @@ You can also switch input timing while playing. Normal waits for both packets. B
 
 ## Contributing
 
-**Have an Xbox Wireless Controller, DualShock 4, DualSense or Switch Pro?** I’ve added [two experimental receiver builds](https://github.com/Cachaza/esp32-s3-ds3-bridge/tree/controller-lab/controllers). They compile and pass simulated input tests. I only have a DualShock 3, so I’d love help testing real connections. [Tell me how far you get](https://github.com/Cachaza/esp32-s3-ds3-bridge/issues/new), even if pairing fails. PRs are welcome.
+Testing an [experimental build](https://github.com/Cachaza/esp32-s3-ds3-bridge/tree/controller-lab/controllers)? Include the controller model, firmware, last connection step and which controls responded. Please target those PRs at `controller-lab`.
 
 Have another controller or a retro console you can test with? [Open an issue](https://github.com/Cachaza/esp32-s3-ds3-bridge/issues) with the controller model, firmware version, target computer or console and the game you want to play. Mention whether you can test a build.
 
