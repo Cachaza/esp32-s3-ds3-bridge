@@ -71,6 +71,27 @@ The moving run had 79 radio rejections versus 23 at rest. Neither recorded a lat
 
 </details>
 
+## Could this become a universal Bluetooth controller adapter?
+
+**Today the receiver connects one DualShock 3 and presents it as a wired DualShock 4 over USB.** These extensions are unimplemented. You could keep the USB output and add another wireless controller, or keep the DS3 and emulate a retro console’s wired controller.
+
+### Other wireless controllers on Mac and PC
+
+The [Bluetooth host](link/hid_host.c) expects the DS3 to initiate the connection and uses a Sony command to start reports. A DualShock 4 (PS4) or DualSense (PS5) would need its own connection setup, report parser and rumble handling. Emulating a DS4 over USB doesn’t give the board wireless DS4 support.
+
+For **Xbox Wireless controllers**, check the model and firmware against [Bluepad32’s controller matrix](https://github.com/ricardoquesada/bluepad32/blob/main/docs/FAQ.md). [Some support Bluetooth Low Energy](https://news.xbox.com/en-us/2021/09/08/xbox-controller-firmware-update-rolling-out-to-insiders-starting-today/), which the [S3 supports natively](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/ble/overview.html). A BLE input driver could reuse the USB output. It wouldn’t add the proprietary Xbox Wireless protocol or make the USB output compatible with XInput-only PC games.
+
+### Bluetooth adapters for PS2 and Nintendo Wii
+
+| Target | What a port would need to emulate |
+| --- | --- |
+| PlayStation 2 | A wired controller on the PS2 controller port. [This external PS1/PS2 receiver](https://github.com/Micha213/BlueRetro-PS1-2-Receiver) shows the idea. |
+| Nintendo Wii | A [Classic Controller on a Wii Remote’s extension port](https://github.com/darthcloud/BlueRetro/wiki/BlueRetro-System-Specific-User-Manual#wii-ext), or a GameCube controller on [Wii models with those ports](https://en-americas-support.nintendo.com/app/answers/detail/a_id/2650/~/what-is-the-difference-between-the-models-of-wii-consoles). The game must support that input. |
+
+[BlueRetro](https://github.com/darthcloud/BlueRetro) already implements these interfaces on the original ESP32. Start with an external adapter before considering an internal mod. Either build needs console-specific signaling, timing and electrical checks. Soldering in this USB receiver alone won’t add support.
+
+For a port, start with [`pad_t`](main/pad.h). It carries buttons, sticks and triggers through the [profile settings](main/profile.h) to the [USB encoder](main/ds4.h). Feed it from a new controller or send it to a console port. Motion and rumble follow separate paths in [the main loop](main/main.c).
+
 ## Hardware and radio notes
 
 The v0.1.0 app image was 278,944 bytes. The target is 2 MiB of flash with PSRAM disabled. I tested a 16 MiB board. A physical 2 MiB board remains untested.
@@ -79,7 +100,9 @@ This prototype uses Sony’s USB IDs (054c:09cc) for driver matching. It has no 
 
 ## Contributing
 
-I’m interested in other DS3 revisions, native Windows and Linux tests, and whether the controller can send fresh inputs more often. Please [open an issue](https://github.com/Cachaza/esp32-s3-ds3-bridge/issues) with your board, controller model, OS, firmware version and results. Remove Bluetooth addresses, serial numbers and local paths from logs. PRs are welcome.
+Have another controller or a retro console you can test with? [Open an issue](https://github.com/Cachaza/esp32-s3-ds3-bridge/issues) with the controller model, firmware version, target computer or console and the game you want to play. Mention whether you can test a build.
+
+I’m also interested in other DS3 revisions, native Windows and Linux tests, and whether the controller can send fresh inputs more often. Include your board, OS and results in test reports. Remove Bluetooth addresses, serial numbers and local paths from logs. PRs are welcome.
 
 ## Credit and license
 
