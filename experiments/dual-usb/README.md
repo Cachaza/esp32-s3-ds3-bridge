@@ -1,27 +1,27 @@
-# Dual USB gamepad test
+# Multiple USB gamepads on one ESP32-S3
 
-One question: **does macOS turn one ESP32-S3 with two HID interfaces into two usable game controllers?**
-
-This is a separate firmware with synthetic input and no radio code. It does not touch the receiver's source or settings. **It has not run on hardware yet.** The question is still open.
+**One ESP32-S3 presented two and four independent gamepads on macOS 26.6.** The experiment uses synthetic inputs and a single native USB data cable. The normal receiver firmware still handles one wireless controller.
 
 ## What it presents
 
-One USB device with two independent HID interfaces. Both use the DualShock 4 IDs (054c:09cc) and the report descriptor of the receiver at `c4c4899`, which Apple's Game Controller framework accepted with one interface. The input encoder comes from the receiver's `main/ds4.h`.
+One USB device presents one, two or four independent HID interfaces. They use the DualShock 4 IDs (054c:09cc) and the report descriptor of the receiver at `c4c4899`, which Apple's Game Controller framework accepted with one interface. The input encoder comes from the receiver's `main/ds4.h`.
 
 | | Interface | Endpoints | Synthetic input |
 |---|---|---|---|
 | Pad 1 | 0 | 0x81 IN, 0x02 OUT | Left stick X with L1 |
 | Pad 2 | 1 | 0x82 IN, 0x03 OUT | Right stick X with R1 |
+| Pad 3 | 2 | 0x83 IN, 0x04 OUT | Left stick Y with L1 |
+| Pad 4 | 3 | 0x84 IN, 0x05 OUT | Right stick Y with R1 |
 
 Each pad returns its own address in feature report 0x12, in case the host uses it to recognize duplicates. The USB serial number is shared, because USB has one per device.
 
-A 12-second pattern moves pad 1 alone, pad 2 alone, then both together.
+A 12-second pattern starts neutral, moves each player separately for an equal share of six seconds, moves everyone together for four seconds, then returns to neutral.
 
 ## Safety
 
 * Every boot stays in USB serial. Gamepads attach only after a serial command.
-* Attached pads send no input reports until you tap BOOT, or until 10 seconds after macOS configures the device if you chose `auto`. They do answer the host's own control requests.
-* Hold BOOT for one second to return to serial. It also returns by itself after three minutes, a crash or a power cycle.
+* Attached pads send no input reports until you tap BOOT, or until 10 seconds after macOS configures the device if you chose `auto` or `four`. They do answer the host's own control requests.
+* Hold BOOT for one second to return to serial. Timed runs return to serial after the pattern. All runs stop after three minutes, a crash or a power cycle.
 * If serial is ever missing, hold BOOT while resetting the board to enter the ROM downloader.
 
 The pattern reaches whatever app listens to controllers. Close games first.
@@ -35,11 +35,11 @@ idf.py build
 bash tests/run.sh
 ```
 
-The tests open no USB device. On macOS they also compile `build-host/verify`.
+If an older build cached two interfaces, set `CONFIG_TINYUSB_HID_COUNT=4` through menuconfig or build with a fresh sdkconfig. The tests open no USB device. On macOS they also compile `build-host/verify`.
 
 ## Run it on a Mac
 
-Use the native USB port and Python with pyserial and esptool. Replace only the application. The receiver's Studio binding is in the last sector of the same partition, so back up the whole partition first and keep the file private. Never overwrite an existing backup.
+Connect a single data cable to **USB** or **OTG** on the spare board. The **COM** or **UART** socket only programs the chip. Use Python with pyserial and esptool. Replace only the application. The receiver's Studio binding is in the last sector of the same partition, so back up the whole partition first and keep the file private. Never overwrite an existing backup.
 
 ```sh
 export DS3_PORT=/dev/your-receiver-port
@@ -59,7 +59,7 @@ build-host/verify 60
 python tools/send.py auto
 ```
 
-For the one-pad control, start `build-host/verify 60 --one` before `python tools/send.py one`, then tap BOOT once the pad is attached. Start a fresh verifier before each run and keep other controllers off. `send.py two` waits for BOOT with both pads. After returning to serial, `send.py status` shows the reports sent, completed and failed for each pad, plus which DS4 feature reports the host read.
+For four players, use `build-host/verify 60 --four` and `python tools/send.py four`. For the one-pad control, start `build-host/verify 60 --one` before `python tools/send.py one`, then tap BOOT once the pad is attached. Start a fresh verifier before each run and keep other controllers off. `send.py two` waits for BOOT with both pads. After returning to serial, `send.py status` shows the reports sent, completed and failed for each pad, plus which DS4 feature reports the host read.
 
 To restore the receiver, return to serial and run:
 
@@ -71,11 +71,11 @@ esptool --chip esp32s3 -p "$DS3_PORT" write-flash 0x10000 "$backup/receiver-app.
 
 | Verdict | Meaning |
 |---|---|
-| `PASS` | Two controllers, each with only its own input, active together. The answer is yes on this macOS version. |
+| `PASS` | All expected controllers showed their own inputs simultaneously. The answer is yes on this macOS version. |
 | `MERGED` | One controller received both pads. |
 | `ONE ONLY` | Game Controller showed input from only one pad. |
 | `RAW ONLY` | Both USB and HID work far enough to deliver input, but Game Controller ignored it. |
-| `DUPLICATED`, `PARTIAL` | Extra controllers showed the input, or the two were never active together. |
+| `DUPLICATED`, `PARTIAL` | Extra controllers showed the input, or some players never appeared together. |
 | `NO DEVICE`, `NO PATTERN`, `INTERFACES` | The run cannot answer the question. |
 | `CONTROL OK` | The one-pad control worked. |
 
@@ -83,9 +83,9 @@ If `RAW ONLY` or `ONE ONLY` appears, repeat with `verify 60 --gc-only` to rule o
 
 ## What we know so far
 
-On macOS 26.6, Apple's DualShock 4 rules in `AppleGameControllerPersonality.kext` 13.6.2 match a HID interface by vendor and product ID, without an interface number. That suggests both interfaces can match. It does not show how the Game Controller service handles two pads with one USB location and serial number.
+The [two-player log](macos-2.txt) and [four-player log](macos-4.txt) show each player’s signature on its own HID interface and its own DualShock 4 instance in Apple’s Game Controller framework. The framework saw all players active simultaneously in both runs. The board completed 547 input transfers per player with zero failed transfers and returned to serial on its own. These counts come from USB completion callbacks. The verifier checks the input pattern at the host, without counting every sample. A wired DS3 was also present. The verifier filters by the test product name so other connected controllers cannot contribute to a pass.
 
-A pass would cover this Mac and macOS version only. It would not cover Windows, Linux, individual games, rumble, motion, reconnecting one pad, or two radio links on one S3. Both pads appear and disappear together here. Removing just one would need a USB re-enumeration, which interrupts the other.
+The results cover this Mac and synthetic USB reports. Windows, Linux, individual games, rumble, motion, independent reconnects and simultaneous wireless links remain unverified. All interfaces appear and disappear together.
 
 ## Four players
 
@@ -98,7 +98,7 @@ A pass would cover this Mac and macOS version only. It would not cover Windows, 
 
 The limits come from the pinned TinyUSB driver and esp_tinyusb configuration, and `tests/run.sh` checks the endpoint and FIFO figures. The FIFO figures include the driver's DMA reserve, which slave mode does not need.
 
-Four pads fit on paper and use every IN endpoint. That leaves none for a serial or debug interface next to them, and a fifth pad with its own interface is impossible. Polling all eight endpoints every millisecond needs eight 64-byte transfers per frame. Full-speed USB allows up to 19, so bandwidth is not the first limit. This firmware does not offer a four-pad mode.
+Four pads consume every available IN endpoint. The board switches back to serial after the test. An extra serial interface alongside four gamepads would exceed the USB controller’s IN endpoint budget.
 
 ## Simulate two or four pads on a spare S3
 
@@ -120,7 +120,7 @@ python tools/send.py --uart "$DS3_PORT" status
 python tools/send.py --uart "$DS3_PORT" bench
 ```
 
-The firmware starts idle. The `bench` command never mounts gamepads or transmits. The simulator generates full 27-byte DH1 fragments with distinct link addresses and changing inputs, modulates them at 16 samples per symbol, then feeds the packed samples to the S3 decoder. It verifies fragment order, CRC, reassembly, stick and button mapping, player identity and each DS4 counter. Each pad sends 1,024 reports, matching the size of the original single-pad capture. The two USB interfaces still use their own separate, deterministic pattern.
+The firmware starts idle. The `bench` command never mounts gamepads or transmits. The simulator generates full 27-byte DH1 fragments with distinct link addresses and changing inputs, modulates them at 16 samples per symbol, then feeds the packed samples to the S3 decoder. It verifies fragment order, CRC, reassembly, stick and button mapping, player identity and each DS4 counter. Each pad sends 1,024 reports, matching the size of the original single-pad capture. The USB interfaces still use their own separate, deterministic pattern.
 
 ### Measured on an ESP32-S3 at 240 MHz with PSRAM disabled
 

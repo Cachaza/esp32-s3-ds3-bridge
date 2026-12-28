@@ -17,16 +17,16 @@
 #include "ds4.h"
 #include "pattern.h"
 
-_Static_assert(CFG_TUD_HID==PADS, "Set CONFIG_TINYUSB_HID_COUNT to PADS (2)");
+_Static_assert(CFG_TUD_HID==PADS, "Set CONFIG_TINYUSB_HID_COUNT to PADS (4)");
 _Static_assert(CFG_TUD_HID_EP_BUFSIZE>=1+sizeof(ds4_t), "A DS4 report with its ID needs 64 bytes");
 
 enum {
     SESSION_MS=180000, // estimate: a dozen patterns, then serial returns unaided
     SETTLE_MS=10000,   // estimate: time to observe enumeration before any report
-    RESULT_MAGIC=0x44554132
+    RESULT_MAGIC=0x44554134
 };
 
-static const char *strings[]={(char[]){9,4},"S3 Lab","S3 Dual Pad Test","DUAL-EXP-2","Pad 1","Pad 2"};
+static const char *strings[]={(char[]){9,4},"S3 Lab","S3 Dual Pad Test","DUAL-EXP-2","Pad 1","Pad 2","Pad 3","Pad 4"};
 enum { SERIAL_STRING=3 };
 
 typedef struct {
@@ -117,11 +117,11 @@ static void usb_start(int pads) {
         identity[p][0]+=p;
         last[p]=ds4_encode(NEUTRAL,0);
     }
-    strings[SERIAL_STRING]=pads==1 ? "DUAL-EXP-1" : "DUAL-EXP-2";
+    strings[SERIAL_STRING]=pads==1 ? "DUAL-EXP-1" : pads==4 ? "DUAL-EXP-4" : "DUAL-EXP-2";
     tinyusb_config_t c=TINYUSB_DEFAULT_CONFIG();
     c.task.xCoreID=0;
     c.descriptor.device=&device;
-    c.descriptor.full_speed_config=pads==1 ? conf_one : conf_two;
+    c.descriptor.full_speed_config=pads==1 ? conf_one : pads==4 ? conf_four : conf_two;
     c.descriptor.string=strings;
     c.descriptor.string_count=sizeof(strings)/sizeof(*strings);
     ESP_ERROR_CHECK(tinyusb_driver_install(&c));
@@ -132,6 +132,7 @@ static void session(int pads,bool automatic) {
     uint8_t sequence[PADS]={0};
     bool due[PADS]={0}, running=false;
     button_t button={0};
+    const bool once=automatic;
     usb_start(pads);
     uint32_t start=now_ms(), began=0, next=0, mounted_at=0;
     for (;;) {
@@ -147,6 +148,9 @@ static void session(int pads,bool automatic) {
             if (!running) toggle=true;
         }
         bool stop=running && (toggle || now-began>=PATTERN_MS);
+        // The final second of the pattern is already neutral. On a
+        // timed run also send the explicit release below and return to serial.
+        if (stop && once) { strcpy(result.why,"done"); break; }
         if (stop) {
             running=false;
             for (int p=0;p<pads;p++) due[p]=true; // one release for each pad
@@ -162,7 +166,7 @@ static void session(int pads,bool automatic) {
         for (int p=0;p<pads;p++) {
             if (__atomic_exchange_n(&retry[p],false,__ATOMIC_ACQ_REL)) due[p]=true;
             if (!due[p] || !tud_hid_n_ready(p)) continue;
-            ds4_t report=ds4_encode(running ? pattern_pad(p,now-began) : NEUTRAL,sequence[p]);
+            ds4_t report=ds4_encode(running ? pattern_pad(p,pads,now-began) : NEUTRAL,sequence[p]);
             if (!tud_hid_n_report(p,1,&report,sizeof(report))) continue;
             portENTER_CRITICAL(&report_lock);
             last[p]=report;
@@ -235,10 +239,12 @@ void app_main(void) {
 #ifdef DS3_PAD_BENCH
         if (c=='B') printf("BENCH %s\n",run_loopback() ? "PASS" : "FAIL");
 #endif
-        if (c=='1' || c=='2' || c=='R') {
-            printf("DUAL starting pads=%d trigger=%s\n",c=='1' ? 1 : 2,c=='R' ? "timer" : "boot");
+        if (c=='1' || c=='2' || c=='R' || c=='F') {
+            int pads=c=='1' ? 1 : c=='F' ? 4 : 2;
+            bool timed=c=='R' || c=='F';
+            printf("DUAL starting pads=%d trigger=%s\n",pads,timed ? "timer" : "boot");
             vTaskDelay(pdMS_TO_TICKS(100)); // let the reply leave the FIFO
-            session(c=='1' ? 1 : 2,c=='R');
+            session(pads,timed);
         }
         vTaskDelay(1);
     }

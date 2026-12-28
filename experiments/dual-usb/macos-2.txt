@@ -1,0 +1,14 @@
+  1.412 HID added interface 0, 1 present
+  1.421 HID added interface 1, 2 present
+  1.424 GC 1 added: S3 Dual Pad Test category=DualShock 4 extended=true, 2 present
+  1.479 GC 2 added: S3 Dual Pad Test category=DualShock 4 extended=true, 3 present
+ 12.411 HID interface 0 shows pad [1]
+ 12.414 GC 1 shows pad [1]
+ 15.403 HID interface 1 shows pad [2]
+ 15.405 GC 2 shows pad [2]
+ 18.420 GC all pads active on separate controllers
+ 23.697 HID removed interface 1
+ 23.697 HID removed interface 0
+ 29.002 HID interfaces at once: 2. GCControllers seen: 2, matching the test board.
+ 29.002 PASS: 2 GCControllers with independent, simultaneous input
+DUAL mode=serial reset=3 last=done pads=2 mounted=1 patterns=1 pad1=sent:547,done:547,failed:0,out:3,f02:1,f12:5,fa3:1 pad2=sent:547,done:547,failed:0,out:3,f02:1,f12:5,fa3:1 pad3=sent:0,done:0,failed:0,out:0,f02:0,f12:0,fa3:0 pad4=sent:0,done:0,failed:0,out:0,f02:0,f12:0,fa3:0

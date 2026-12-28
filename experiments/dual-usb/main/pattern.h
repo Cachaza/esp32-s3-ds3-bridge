@@ -10,20 +10,20 @@ enum {
     HOLD_MS=1000      // estimate: clearly longer than a tap
 };
 
-// 0-1 s neutral, 1-4 s pad 0 alone, 4-7 s pad 1 alone, 7-11 s both, then
-// neutral. Pad 0 only ever moves left X with L1. Pad 1 only moves right X
-// with R1. Different half periods keep the two from moving in step.
-static inline pad_t pattern_pad(int pad,uint32_t ms) {
+// Divide the same six seconds of isolated motion among the requested
+// players, then move them together for four seconds. Leave a second of
+// neutral reports at either end. Each player owns a distinct stick axis.
+static inline pad_t pattern_pad(int pad,int pads,uint32_t ms) {
     pad_t p=NEUTRAL;
-    bool both=ms>=7000 && ms<11000;
-    if (pad==0 && (both || (ms>=1000 && ms<4000))) {
-        p.x=(ms/500)&1 ? 224 : 32;
-        p.buttons=1u<<4;
-    }
-    if (pad==1 && (both || (ms>=4000 && ms<7000))) {
-        p.rx=(ms/350)&1 ? 224 : 32;
-        p.buttons=1u<<5;
-    }
+    if (ms<1000 || ms>=11000) return p;
+    if (ms<7000 && (ms-1000)/(6000/pads)!=(unsigned)pad) return p;
+    // Use the two original half-periods so adjacent pads move out of step.
+    uint8_t axis=(ms/((pad&1)?350:500))&1 ? 224 : 32;
+    if (pad==0) p.x=axis;
+    if (pad==1) p.rx=axis;
+    if (pad==2) p.y=axis;
+    if (pad==3) p.ry=axis;
+    p.buttons=1u<<(4+(pad&1));
     return p;
 }
 

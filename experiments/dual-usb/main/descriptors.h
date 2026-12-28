@@ -3,7 +3,7 @@
 #include "tusb.h"
 
 // One HID function per pad, each with its own IN and OUT endpoint.
-enum { PADS=2, PAD_EP_SIZE=64 };
+enum { PADS=4, PAD_EP_SIZE=64 };
 
 // The USB IDs select the built-in DS4 driver on macOS, as in the receiver.
 static const tusb_desc_device_t device={
@@ -54,3 +54,4 @@ static const uint8_t desc[]={
 #define CONFIG_HEADER(pads) TUD_CONFIG_DESCRIPTOR(1,pads,0,CONFIG_BYTES(pads),0,500)
 static const uint8_t conf_one[]={ CONFIG_HEADER(1), PAD_INTERFACE(0) };
 static const uint8_t conf_two[]={ CONFIG_HEADER(2), PAD_INTERFACE(0), PAD_INTERFACE(1) };
+static const uint8_t conf_four[]={ CONFIG_HEADER(4), PAD_INTERFACE(0), PAD_INTERFACE(1), PAD_INTERFACE(2), PAD_INTERFACE(3) };

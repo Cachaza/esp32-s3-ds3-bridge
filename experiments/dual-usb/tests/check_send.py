@@ -24,6 +24,7 @@ ok=b'DUAL mode=serial reset=1 last=none\n'
 assert run('bench',[b'boot\n',ok,b'BENCH RAM only\n',b'BENCH PASS\n'])==(True,[b'S',b'B'])
 assert run('bench',[ok,b'BENCH FAIL\n'])==(False,[b'S',b'B'])
 assert run('auto',[ok,b'DUAL starting pads=2\n'])==(True,[b'S',b'R'])
+assert run('four',[ok,b'DUAL starting pads=4\n'])==(True,[b'S',b'F'])
 with patch('time.monotonic',side_effect=[0,0,2]*3):
     assert run('auto',[b'DS3 mode=listening\n']*3)==(False,[b'S']*3)
 print('PASS UART boot messages, benchmark result, automatic trigger and wrong firmware')

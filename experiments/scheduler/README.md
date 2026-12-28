@@ -81,6 +81,6 @@ Assumed:
 4. **Page scan.** New and returning pads need scan time. A full 11.25 ms window costs the others nine frames. Shorter windows trade reconnection time for latency.
 5. **Watchdog yield.** The driver sleeps one tick about every 2 s. Count at least one unusable frame each time.
 6. **One-slot packets.** Never grant the pads more slots. A longer reply would overrun the next link's turn.
-7. **USB.** The [USB lab](../dual-usb/README.md) tests two interfaces separately. Physical enumeration is still unverified.
+7. **USB.** The [USB lab](../dual-usb/README.md) demonstrated two and four independent gamepads on macOS 26.6 using synthetic inputs. Contention with the radio remains unmeasured.
 
 Polling near each pad's expected report could lower the median, since the cadence is regular. It would not improve the worst case after a phase change, and needs a recording with the bridge as central first.

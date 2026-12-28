@@ -7,7 +7,7 @@ import serial
 sys.path.insert(0,str(Path(__file__).resolve().parents[3]/'tools'))
 from board import receiver
 
-COMMANDS={'status':'S','one':'1','two':'2','auto':'R','bench':'B'}
+COMMANDS={'status':'S','one':'1','two':'2','auto':'R','four':'F','bench':'B'}
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('command', choices=COMMANDS)
 parser.add_argument('--uart', help='Explicit programming port for a UART-console build')

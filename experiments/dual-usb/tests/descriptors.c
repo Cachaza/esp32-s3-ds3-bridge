@@ -7,9 +7,6 @@
 #include "receiver_desc.h"
 #undef desc
 
-// Never enabled in firmware. It exists to price a four-player layout.
-static const uint8_t conf_four[]={ CONFIG_HEADER(4), PAD_INTERFACE(0), PAD_INTERFACE(1), PAD_INTERFACE(2), PAD_INTERFACE(3) };
-
 static void check(const uint8_t *c,size_t size,int pads) {
     assert(c[0]==9 && c[1]==TUSB_DESC_CONFIGURATION && (c[2]|c[3]<<8)==size && c[4]==pads);
     unsigned in=0, out=0, in_count=0;

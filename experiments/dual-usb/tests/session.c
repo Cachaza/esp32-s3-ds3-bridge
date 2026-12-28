@@ -129,7 +129,7 @@ int main(void) {
     assert(run(ESP_RST_POWERON,"2")==1);
     EXPECT_RESULT("boot",1);
     assert(first_ms>=5100 && first_ms<5110 && saved.pad[0].failed+saved.pad[1].failed==2);
-    for (int p=0;p<PADS;p++) {
+    for (int p=0;p<saved.pads;p++) {
         assert(saved.pad[p].sent==sent_count[p] && saved.pad[p].done+saved.pad[p].failed==sent_count[p]);
         // 12 s at 22 ms, one release, at most two retries
         assert(sent_count[p]>=PATTERN_MS/REPORT_MS && sent_count[p]<=PATTERN_MS/REPORT_MS+4);
@@ -147,8 +147,13 @@ int main(void) {
     tap_from=tap_to=down_from=down_to=0;
     // The serial reply gets 100 ms before USB starts.
     assert(run(ESP_RST_SW,"R")==1);
-    EXPECT_RESULT("timeout",1);
+    EXPECT_RESULT("done",1);
     assert(first_ms>=100+SETTLE_MS && first_ms<110+SETTLE_MS && sent_count[0] && sent_count[1]);
+    released();
+    assert(!sent_count[2] && !sent_count[3]);
+    assert(run(ESP_RST_SW,"F")==1 && saved.pads==4);
+    EXPECT_RESULT("done",1);
+    for (int i=0;i<4;i++) assert(sent_count[i] && saved.pad[i].done==sent_count[i]);
     released();
     assert(run(ESP_RST_SW,"1")==1 && !sent_count[1]);
     host=false;
@@ -161,7 +166,7 @@ int main(void) {
     assert(tud_hid_get_report_cb(1,0x12,HID_REPORT_TYPE_FEATURE,b,64)==15 && memcmp(a,b,6) && a[5]==0x12);
     assert(!memcmp(a+1,b+1,5));
     assert(tud_hid_get_report_cb(1,0x02,HID_REPORT_TYPE_FEATURE,b,64)==36);
-    assert(!tud_hid_get_report_cb(1,0xd4,HID_REPORT_TYPE_FEATURE,b,64) && !tud_hid_get_report_cb(2,0x02,HID_REPORT_TYPE_FEATURE,b,64));
+    assert(!tud_hid_get_report_cb(1,0xd4,HID_REPORT_TYPE_FEATURE,b,64) && !tud_hid_get_report_cb(PADS,0x02,HID_REPORT_TYPE_FEATURE,b,64));
     puts("PASS distinct pad addresses, required DS4 features, vendor reports refused");
 
     for (int r=ESP_RST_PANIC;r<=ESP_RST_WDT;r++) assert(run(r,"2")==1 && serial && !sent_count[0]);
