@@ -28,7 +28,7 @@ You’ll need to build the experimental firmware from source. Studio installs th
 
 Each ESP32-S3 handles one wireless DualShock 3 and presents one gamepad over USB. For two players, the experimental setup uses two receivers, each paired separately. The v0.3 Studio build lets you select the receiver to edit under **Profile manager → Find receivers**. Simultaneous play with two physical receivers still needs testing. A Wii Remote needs a separate controller implementation.
 
-**One board, four gamepads on a Mac.** In the [v0.4.0 USB experiment](experiments/dual-usb/README.md), macOS recognized two and four players with independent, simultaneous inputs. The board generated those inputs. The next step is getting real wireless controllers to [hand over Bluetooth timing](experiments/role/README.md) so they can [share one radio](experiments/scheduler/README.md).
+**One board, four gamepads on a Mac.** In the [v0.4.0 USB experiment](experiments/dual-usb/README.md), macOS recognized two and four players with independent, simultaneous inputs. The board generated those inputs. In a separate [wireless test](experiments/role/README.md), one real DualShock 3 handed Bluetooth timing to the S3 and sent 425 input reports. Getting two wireless controllers to [share one radio](experiments/scheduler/README.md) is still experimental.
 
 ## Get connected
 

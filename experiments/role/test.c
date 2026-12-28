@@ -25,7 +25,7 @@ static const struct bt_fhs local={.lap=0x345678,.uap=0x12,.nap=0xbeef,.lt_addr=1
 static const uint8_t host_request[]={51<<1};
 static const uint8_t accepted[]={7,19}, refused[]={9,19,0x21};
 static const uint8_t features[]={39<<1,0x28,4,0,0,0,0,0,0};
-static const uint8_t offset[]={105,0,0,0x78,0x56,0x34,0x12,0xef,0xbe};
+static const uint8_t offset[]={105,0x38,1,0x78,0x56,0x34,0x12,0xef,0xbe};
 
 static void negotiation(void) {
     struct bt_host h={0};
@@ -60,7 +60,7 @@ static void negotiation(void) {
 
 // Fake one bound peer on a deterministic clock. Radio input is modulated
 // baseband samples, output is decoded from the driver's actual staged bits.
-enum scenario { OK, REFUSE, UNSUPPORTED, NO_ID, NO_ACK, DROP_FIRST, NO_REPLY, DELAYED, PENDING, OFFSET };
+enum scenario { OK, REFUSE, UNSUPPORTED, NO_ID, NO_ACK, DROP_FIRST, NO_REPLY, DELAYED, PENDING, OFFSET, STEP, MEASURED };
 static enum scenario mode;
 static int skew_samples;
 static bool name_reply;
@@ -104,10 +104,23 @@ int radio_stage(const uint8_t *bits,size_t n,unsigned mhz) {
     staged_mhz=mhz;
     return 0;
 }
-static unsigned slot(uint64_t t) { return (t-epoch0+SLOT/2)/SLOT; }
+static bool new_net(void) {
+    return GET(ROLE_ID) && trial.phase!=ROLE_FALLBACK;
+}
+static uint64_t origin(void) { return epoch0+(new_net() ? 312*US : 0); }
+static unsigned slot(uint64_t t) { return (t-origin()+SLOT/2)/SLOT; }
 static uint32_t clk(unsigned s) { return (clock0+2*s)&ROLE_CLOCK_MASK; }
+// Reconstruct the controller's clock solely from the over-air FHS and
+// advertised offset. Count the new frame boundary inside the FHS slot too.
+static uint32_t advertised;
+static uint64_t first_edge;
+static uint32_t peer_clock(uint64_t t) {
+    assert(t>=first_edge);
+    return ((advertised+1+(t-first_edge)/FRAME)*4)&ROLE_CLOCK_MASK;
+}
 int radio_send(uint64_t t,unsigned next) {
     unsigned s=slot(t);
+    if (new_net()) assert(t==origin()+s*SLOT);
     assert(t>=now+RADIO_LEAD_US*US && (int)s>last_tx);
     last_tx=s;
     assert(s<400);
@@ -131,9 +144,13 @@ int radio_send(uint64_t t,unsigned next) {
         assert(length==366 && net==&old);
         assert(bt_decode_page_fhs(staged+72,length-72,seed,old.uap,&got));
         assert(got.lap==local.lap && got.uap==local.uap && got.nap==local.nap);
-        assert(got.lt_addr==1 && got.clk27_2==(clk(s)>>2));
+        assert(got.lt_addr==1 && got.clk27_2==(clk(s-2)>>2));
+        advertised=got.clk27_2;
+        first_edge=t+(offset[1]+256*offset[2])*US;
     } else if (header.type==BT_TYPE_POLL) {
         assert(net==&local && (GET(ROLE_ACK) || !header.arqn));
+        assert(t>=first_edge+FRAME && (t-first_edge)%FRAME==0);
+        assert(peer_clock(t)==clk(s));
     } else if (header.type==BT_TYPE_DM1) {
         uint8_t llid,data[32];
         size_t n;
@@ -211,9 +228,12 @@ static void synthesize(uint64_t at) {
     float i[PACKET_SAMPLES],q[PACKET_SAMPLES];
     assert(n*SPS+LEAD_SAMPLES<=PACKET_SAMPLES);
     bt_gfsk_modulate(bits,n,SPS,0.32f,0.5f,0,1.f,i,q);
-    // A fixed response delay relative to the TX edge. A corrected capture
-    // window sees only the residual error, including on subsequent packets.
-    int shift=(s&1) ? skew_samples-(int)(at+8*US-(epoch0+s*SLOT))/RADIO_SAMPLE : 0;
+    // Change the edge only when the simulated peer moves to the new clock.
+    int delay=skew_samples;
+    if (mode==STEP && !GET(ROLE_ID)) delay=0;
+    if (mode==MEASURED) delay=GET(ROLE_ID) ? 32 : -4;
+    int shift=(s&1) ? delay-(int)(at+8*US-(origin()+s*SLOT))/RADIO_SAMPLE : 0;
+    assert(LEAD_SAMPLES-8+shift>=0 && LEAD_SAMPLES-8+shift+n*SPS<=PACKET_SAMPLES);
     for (size_t j=0;j<n*SPS;j++)
         samples[LEAD_SAMPLES-8+shift+j]=((lrintf(i[j]*150)&1023)<<10)|(lrintf(q[j]*150)&1023);
 }
@@ -232,7 +252,8 @@ int radio_stream(bool keep,size_t first,uint64_t at,uint64_t *t0,void (*work)(vo
                  radio_stream_fn_t fn,void *arg) {
     const uint32_t *words;
     radio_capture(PACKET_SAMPLES,at,&words,t0,work,arg);
-    fn(arg,words,0,PACKET_SAMPLES);
+    size_t need=fn(arg,words,0,first);
+    if (need>first) fn(arg,words+first,first,PACKET_SAMPLES-first);
     // Force a clean final-frame arrival for the two deadline tests. The
     // ordinary cases exercise the real confidence and retransmit policy.
     if ((mode==PENDING || mode==DELAYED) && trial.due==clk(slot(at)+2)) packet.weak=0;
@@ -257,6 +278,15 @@ static void run(enum scenario which) {
     assert(rc==-ECANCELED && answered && complete);
     assert(promoted==(mode==OK || mode==DROP_FIRST || mode>=DELAYED));
     if (mode==PENDING) assert(name_reply);
+    if (mode==STEP) {
+        assert(GET(ROLE_POLL_SYNC)==1 && GET(ROLE_POLL_RX)==1);
+        assert(abs((int32_t)GET(ROLE_POLL_SHIFT)-skew_samples)<=SPS/4);
+    }
+    if (mode==MEASURED) {
+        // Physical capture, -4 samples on ID and another +36 on POLL.
+        assert((int32_t)GET(ROLE_ID_SHIFT)==-4 && GET(ROLE_POLLS)==1);
+        assert(abs((int32_t)GET(ROLE_POLL_SHIFT)-36)<=SPS/4);
+    }
     if (mode==DELAYED) assert(!GET(ROLE_TIMEOUT));
     assert(GET(ROLE_ACK)==promoted && GET(ROLE_INPUTS)==promoted);
     if (promoted) {
@@ -277,6 +307,8 @@ int main(void) {
     for (int i=OK;i<=NO_REPLY;i++) run(i);
     run(DELAYED);
     run(PENDING);
+    run(MEASURED);
     for (skew_samples=-16;skew_samples<=16;skew_samples+=4) run(OFFSET);
-    puts("PASS BR handoff, modulated replies at +/-1 us, wrap, late features, queue preservation, fallback and HID input");
+    for (skew_samples=-4*SPS;skew_samples<=4*SPS;skew_samples+=4) run(STEP);
+    puts("PASS BR handoff, nonzero slot offset, fixed skew at +/-1 us, timing steps at +/-4 us, wrap, late features, queue preservation, fallback and HID input");
 }

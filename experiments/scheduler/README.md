@@ -75,7 +75,7 @@ Assumed:
 
 ## Before this can run
 
-1. **Role switch.** The DS3 pages the receiver and becomes central. The [role-switch lab](../role/README.md) exercises the exchange with a simulated peer. Whether a DS3 accepts one is unknown. If it does not, this scheduler does not apply.
+1. **Role switch.** The DS3 pages the receiver and becomes central. The [role-switch lab](../role/README.md) took over one physical DS3 link. The S3 received about 20 complete reports/s. Measure individual packet and report times in that mode before using the replay to predict multiplayer performance.
 2. **State per link.** The driver has one static host, sequence state and gain table inside a loop for one link.
 3. **Early controls.** `early_input()` returns false when we are central. Without that change controls wait for the next capture, which the model does not include.
 4. **Page scan.** New and returning pads need scan time. A full 11.25 ms window costs the others nine frames. Shorter windows trade reconnection time for latency.

@@ -15,6 +15,9 @@ enum {
     // First-link lab estimate: budget 64 slots between polls. Allow two
     // intervals (minimum 32 slots). Never negotiate a non-default QoS.
     ROLE_LEAD_SLOTS=2*64,
+    // Quarter of a 1250 us frame, rounded down to whole microseconds.
+    // Avoid sampling the new clock right at its frame rollover.
+    ROLE_OFFSET_US=1250/4,
 };
 enum role_phase { ROLE_NEW, ROLE_QUERY, ROLE_REQUEST, ROLE_ACCEPTED, ROLE_FALLBACK, ROLE_CENTRAL, ROLE_ABORT };
 struct role_trial {
@@ -62,9 +65,7 @@ static inline void role_request(struct role_trial *r, struct bt_host *h,
         role_complete(r,h,false);
         return;
     }
-    // The first player sets the phase of a fresh software clock. Until a
-    // second admission is implemented, the two frame boundaries coincide.
-    const uint8_t offset[]={ROLE_SLOT_OFFSET<<1|1,0,0,self->lap,self->lap>>8,
+    const uint8_t offset[]={ROLE_SLOT_OFFSET<<1|1,ROLE_OFFSET_US&255,ROLE_OFFSET_US>>8,self->lap,self->lap>>8,
                             self->lap>>16,self->uap,self->nap,self->nap>>8};
     uint32_t slot=((clock>>1)+ROLE_LEAD_SLOTS)&ROLE_SLOT_MASK;
     const uint8_t req[]={ROLE_SWITCH_REQ<<1|1,slot,slot>>8,slot>>16,slot>>24};
