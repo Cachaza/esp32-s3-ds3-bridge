@@ -34,7 +34,7 @@ static struct packet pkt;
 static air_link links[SCHED_LINKS];
 static unsigned count,period,lap,uap,late,syncs,silence,peak;
 static uint8_t ac[68],bits[400];
-static bool emulating;
+static bool emulating,joining;
 static int64_t deadline;
 static TaskHandle_t supervisor;
 static int result;
@@ -123,7 +123,10 @@ static int transmit(air_link *l,uint64_t at,unsigned c) {
     return rc;
 }
 
+#include "join.h"
+
 static int trial(void) {
+    if (joining) return join_trial();
     sched_t s;
     sched_init(&s);
     for (unsigned i=0;i<count;i++) air_init(links+i,i+1,emulating,period);
@@ -218,6 +221,12 @@ void app_main(void) {
         used=0;
         if (!strcmp(cmd,"?")) printf("AIR idle v1\n");
         char role,tail;
+        if (sscanf(cmd,"JOIN %6x %2x%c",&lap,&uap,&tail)==2 && lap && lap<=0xffffff &&
+            uap<=255 && (lap>>6)!=(BT_LAP_GIAC>>6)) {
+            joining=emulating=true;
+            count=1;
+            break;
+        }
         if (sscanf(cmd,"AIR %c %1u %2u %6x%c",&role,&count,&period,&lap,&tail)!=4 ||
             (role!='E' && role!='C') || !(count==1 || count==2 || count==4) ||
             !(period==NORMAL_FRAMES || period==FAST_FRAMES) || lap<0x100000 ||
@@ -243,10 +252,17 @@ void app_main(void) {
         if (temp>=600 || !gpio_get_level(GPIO_NUM_0) || esp_timer_get_time()>=deadline)
             __atomic_store_n(&stop,1,__ATOMIC_RELAXED);
     }
+    if (joining) {
+        printf("AIR JOIN channel=%u windows=%u syncs=%u peak=%u rx=%u tx=%u retries=%u complete=%u late=%u\n",
+               mhz(0),silence,syncs,peak,links[0].rx,links[0].tx,links[0].retries,links[0].generated,late);
+        printf("AIR end rc=%d temp10=%d\n",result,max_temp);
+        vTaskDelay(pdMS_TO_TICKS(100));
+        esp_restart();
+    }
     for (unsigned i=0;i<count;i++) {
         air_link *l=links+i;
         printf("AIR id=%u tx=%u rx=%u bad=%u dup=%u retry=%u open=%u led=%u gen=%u miss=%u reports=%u first=%u last=%u age_sum=%u age_max=%u invalid=%u\n",
-               i+1,l->tx,l->rx,l->bad,l->dup,l->retries,emulating?l->enabled:l->host.open,
+               l->address,l->tx,l->rx,l->bad,l->dup,l->retries,emulating?l->enabled:l->host.open,
                emulating?l->led:l->host.led_confirmed,l->generated,l->missed,l->reports,l->first,l->final,l->age_sum,l->age_max,l->invalid);
     }
     printf("AIR end rc=%d late=%u silent=%u sync=%u peak=%u lead=%u temp10=%d\n",result,late,silence,syncs,peak,min_lead,max_temp);

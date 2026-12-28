@@ -128,6 +128,10 @@ static void session(bool usb,bool rf,bool automatic) {
             got=classic_spp_read(r,sizeof(r),1);
         }
         int64_t now=esp_timer_get_time();
+#ifdef DS3_ROLE_LAB
+        // Guest-only bench spans two 2 s phases and one final stats tick.
+        if (GET(GUEST_MODE)==2 && now-start>=4250000) break;
+#endif
         if (!automatic && now-start >= (rf?30000000:10000000)) break;
         if (!gpio_get_level(GPIO_NUM_0)) {
             if (released) break;
@@ -194,6 +198,17 @@ static void session(bool usb,bool rf,bool automatic) {
                     idle_report(&idle,now,calibrate(pad,&extra),&motion);
                     for (int i=0;i<4;i++) SET(MOTION_X+i,motion.raw[i]);
                     COUNT(MAPPED);
+#ifdef DS3_ROLE_LAB
+                    // Read the same FIFO-indexed timestamps as USB. Keep all
+                    // formatting on the consumer core, outside the radio loop.
+                    unsigned id=GET(MAPPED), slot=id%TIMING_SLOTS;
+                    uint32_t delivered=__atomic_load_n(&input_us[slot],__ATOMIC_ACQUIRE);
+                    radio_time_t rt=input_radio[slot];
+                    printf("INPUT %u %u %u %lu %lu %lu %u %u %u\n",
+                           (unsigned)GET(PEERS),(unsigned)GET(ROLE_STATE),id,
+                           (unsigned long)rt.first_us,(unsigned long)rt.accepted_us,
+                           (unsigned long)delivered,rt.fragments,rt.first_type,(unsigned)GET(ROLE_STRIDE));
+#endif
                     dirty_out=true;
                     if (shortcut.cycle && settings_cycle(shortcut.cycle)) switched=true;
                 } while (!switched && classic_spp_read(r,sizeof(r),0)==sizeof(r));
@@ -238,6 +253,11 @@ static void session(bool usb,bool rf,bool automatic) {
                            (unsigned)GET(ROLE_INPUTS),(unsigned)GET(ROLE_MISSES),(unsigned)GET(ROLE_MAX_MISSES),
                            (unsigned)GET(ROLE_IDLE_SKIPS),(unsigned)GET(ROLE_SEARCHES),(unsigned)GET(ROLE_RELOCKS),
                            (int)GET(ROLE_SKEW),(int)GET(ROLE_RELOCK_SHIFT));
+                    if (GET(GUEST_MODE))
+                        printf("GUEST beacons=%u polls=%u late=%u rx=%u crc=%u reports=%u invalid=%u dup=%u\n",
+                            (unsigned)GET(GUEST_BEACONS),(unsigned)GET(GUEST_POLLS),(unsigned)GET(GUEST_LATE),
+                            (unsigned)GET(GUEST_RX),(unsigned)GET(GUEST_CRC),(unsigned)GET(GUEST_REPORTS),
+                            (unsigned)GET(GUEST_INVALID),(unsigned)GET(GUEST_DUP));
 #endif
                     printf("STAT");
                     for(int i=0;i<TRACE_COUNT;i++) printf(" %lu",(unsigned long)GET(i));
@@ -327,10 +347,14 @@ void app_main(void) {
     settings_load();
 #ifdef DS3_ROLE_LAB
     // No autostart, BOOT start, USB takeover or normal service commands.
-    printf("ROLE idle, R starts a 30 s radio-only trial\n");
+    printf("ROLE idle, 30 s radio only: R baseline, C pacing sweep, J guest, B guest only\n");
     for (;;) {
         int c=command(false);
-        if (c=='R') session(false,true,false);
+        if (c=='R' || c=='C' || c=='J' || c=='B') {
+            SET(GUEST_MODE,c=='B'?2:c=='J');
+            SET(ROLE_PACE,c=='C');
+            session(false,true,false);
+        }
         vTaskDelay(1);
     }
 #endif

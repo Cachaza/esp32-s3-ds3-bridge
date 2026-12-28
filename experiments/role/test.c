@@ -29,6 +29,11 @@ static const uint8_t offset[]={105,0x38,1,0x78,0x56,0x34,0x12,0xef,0xbe};
 
 static void negotiation(void) {
     struct bt_host h={0};
+    assert(role_retry_as_peripheral(ROLE_ABORT,0,0));
+    assert(role_retry_as_peripheral(ROLE_FALLBACK,0,3));
+    assert(role_retry_as_peripheral(ROLE_CENTRAL,0,0));
+    assert(!role_retry_as_peripheral(ROLE_CENTRAL,1,0));
+    assert(!role_retry_as_peripheral(ROLE_NEW,0,0));
     struct role_trial r={0};
     uint32_t wrap=ROLE_CLOCK_MASK-3;
     assert(role_lmp(&r,&h,&local,wrap,host_request,1));
@@ -60,9 +65,9 @@ static void negotiation(void) {
 
 // Fake one bound peer on a deterministic clock. Radio input is modulated
 // baseband samples, output is decoded from the driver's actual staged bits.
-enum scenario { OK, REFUSE, UNSUPPORTED, NO_ID, NO_ACK, DROP_FIRST, NO_REPLY, DELAYED, PENDING, OFFSET, STEP, MEASURED, RESYNC, GAP, SILENCE };
+enum scenario { OK, REFUSE, UNSUPPORTED, RECOVER, NO_ID, NO_ACK, DROP_FIRST, NO_REPLY, DELAYED, PENDING, OFFSET, STEP, MEASURED, RESYNC, GAP, SILENCE, PACED, PACED_GAP, MIXED };
 static enum scenario mode;
-static int skew_samples;
+static int skew_samples,step_samples=36;
 static bool name_reply;
 static unsigned staged_mhz,rx_mhz;
 static uint8_t staged[400];
@@ -89,6 +94,8 @@ static void changed(bool open,const uint8_t peer[6]) { (void)open; (void)peer; }
 static void ready(void) {}
 static uint32_t instant;
 static int last_tx;
+static bool guest_reply;
+static unsigned guest_part;
 static unsigned wait_start,max_gap,skipped,muted;
 static unsigned sent,confirmed;
 uint64_t radio_now(void) { return now; }
@@ -123,7 +130,7 @@ int radio_send(uint64_t t,unsigned next) {
     unsigned s=slot(t);
     if (new_net()) assert(t==origin()+s*SLOT);
     assert(t>=now+RADIO_LEAD_US*US && (int)s>last_tx);
-    if ((mode==GAP || mode==SILENCE) && wait_start && !GET(ROLE_INPUTS)) {
+    if ((mode==GAP || mode==SILENCE || mode==PACED_GAP) && wait_start && !GET(ROLE_INPUTS)) {
         unsigned gap=s-last_tx;
         if (gap>max_gap) max_gap=gap;
         skipped+=gap/2-1; // one transmit opportunity per slot pair
@@ -133,6 +140,14 @@ int radio_send(uint64_t t,unsigned next) {
     rx_mhz=next;
     now=t+length*US;
     const struct bt_fhs *net=(s%2 || !GET(ROLE_ID)) ? &old : &local;
+    if (mode==MIXED && net==&local && wait_start && !GET(GUEST_BEACONS)) {
+        uint8_t expected[400];
+        size_t n=guest_beacon(local.lap,local.uap,clk(s),expected);
+        if (n==length && !memcmp(staged,expected,n)) {
+            assert(staged_mhz==role_mhz(net,0));
+            return 0;
+        }
+    }
     assert(staged_mhz==role_mhz(net,clk(s)));
     uint8_t ac[68];
     bt_id_packet(net->lap,ac);
@@ -141,6 +156,12 @@ int radio_send(uint64_t t,unsigned next) {
     bool ok;
     uint8_t seed=(clk(s)>>1)&63;
     bt_decode_header(staged+72,seed,net->uap,&header,&ok,NULL);
+    if (mode==MIXED && ok && header.lt_addr==GUEST_ADDR) {
+        assert(net==&local && header.type==BT_TYPE_POLL && GET(GUEST_BEACONS));
+        if (guest_part<2 && header.arqn) guest_part++;
+        guest_reply=true;
+        return 0;
+    }
     assert(ok && header.lt_addr==net->lt_addr);
     if (net==&old && header.arqn) confirmed=sent;
     if (net==&local && header.arqn) hid_acked=hid_sent;
@@ -186,14 +207,24 @@ int radio_send(uint64_t t,unsigned next) {
     if (GET(ROLE_INPUTS)) complete=true;
     return complete ? -ECANCELED : 0;
 }
-enum { STREAM_SAMPLES=PACKET_SAMPLES+2*LEAD_SAMPLES };
+enum { STREAM_SAMPLES=PACKET_SAMPLES+4*LEAD_SAMPLES };
 static uint32_t samples[STREAM_SAMPLES] __attribute__((aligned(16)));
 static void synthesize(uint64_t at) {
     unsigned s=slot(at);
     uint8_t bits[400];
     size_t n;
     memset(samples,0,sizeof samples);
-    if ((s&1) && !GET(ROLE_ID)) {
+    if (guest_reply) {
+        guest_reply=false;
+        uint8_t raw[54];
+        guest_report(raw,0);
+        bool has_data=guest_part<2;
+        struct bt_header h={.lt_addr=GUEST_ADDR,.flow=1,.seqn=!guest_part,
+                            .type=has_data?BT_TYPE_DH1:BT_TYPE_NULL};
+        assert(rx_mhz==role_mhz(&local,clk(s)));
+        n=bt_encode_packet(local.lap,local.uap,(clk(s)>>1)&63,&h,NULL,
+                           guest_part?1:2,raw+(guest_part?27:0),has_data?27:0,bits);
+    } else if ((s&1) && !GET(ROLE_ID)) {
         assert(rx_mhz==role_mhz(&old,clk(s)));
         if (mode==NO_ID || (mode==DROP_FIRST && GET(ROLE_FHS)==1)) return;
         n=bt_id_packet(old.lap,bits);
@@ -208,7 +239,10 @@ static void synthesize(uint64_t at) {
         uint8_t kind=net==&old ? BT_TYPE_POLL : BT_TYPE_NULL, llid=3;
         if (net==&local && setup && hid_acked<sizeof inbound/sizeof *inbound) {
             // Same quiet period with valid NULL replies or no RF response.
-            if ((mode==GAP || mode==SILENCE) && hid_acked==7 && !wait_start) wait_start=s;
+            if ((mode==GAP || mode==SILENCE || mode==PACED_GAP || mode==MIXED) && hid_acked==7 && !wait_start) {
+                wait_start=s;
+                if (mode==MIXED) SET(LED_READY,1);
+            }
             if (wait_start && s-wait_start<2*(BUSY_FRAMES+2*POLL_FRAMES)) {
                 if (mode==SILENCE) { muted++; return; }
             } else {
@@ -247,8 +281,11 @@ static void synthesize(uint64_t at) {
     if (mode==MEASURED) delay=GET(ROLE_ID) ? 32 : -4;
     // Replay the observed +36 sample step after setup, on the first
     // input instead of the handoff. The peer holds it until acknowledged.
-    if (mode==RESYNC && hid_sent>=8) delay=36;
+    if (mode==RESYNC && hid_sent>=8) delay=step_samples;
     int shift=(s&1) ? delay-(int)(at+8*US-(origin()+s*SLOT))/RADIO_SAMPLE : 0;
+    // A packet starting before the fine capture is inaudible. On
+    // retransmission its access code must fit in the recovery window.
+    if (mode==RESYNC && LEAD_SAMPLES-8+shift<0) return;
     assert(LEAD_SAMPLES-8+shift>=0 && LEAD_SAMPLES-8+shift+(int)n*SPS<=STREAM_SAMPLES);
     for (size_t j=0;j<n*SPS;j++)
         samples[LEAD_SAMPLES-8+shift+j]=((lrintf(i[j]*150)&1023)<<10)|(lrintf(q[j]*150)&1023);
@@ -281,9 +318,17 @@ static void run(enum scenario which) {
     SET(ROLE_ACK,1); SET(ROLE_INPUTS,17); SET(ROLE_ID,1);
     SET(ROLE_MISSES,1); SET(ROLE_MAX_MISSES,1); SET(ROLE_IDLE_SKIPS,1);
     SET(ROLE_SKEW,1); SET(ROLE_RELOCK_SHIFT,1);
+    if (which==RECOVER) {
+        SET(ROLE_STATE,ROLE_CENTRAL);
+        SET(ROLE_INPUTS,0);
+    }
     name_reply=false;
     role_self=local;
     mode=which;
+    SET(ROLE_PACE,mode==PACED || mode==PACED_GAP);
+    SET(GUEST_MODE,mode==MIXED);
+    guest_part=0;
+    guest_reply=false;
     last_tx=-1;
     wait_start=max_gap=skipped=muted=0;
     sent=confirmed=0;
@@ -304,11 +349,14 @@ static void run(enum scenario which) {
     if (mode==RESYNC) {
         assert(GET(ROLE_SEARCHES)==1 && GET(ROLE_RELOCKS)==1);
         assert(GET(ROLE_MISSES)==1 && GET(ROLE_MAX_MISSES)==1 && !GET(ROLE_IDLE_SKIPS));
-        assert(abs((int32_t)GET(ROLE_RELOCK_SHIFT)-36)<=SPS/4);
+        assert(abs((int32_t)GET(ROLE_RELOCK_SHIFT)-step_samples)<=SPS/4);
     }
     if (mode==STEP) assert(abs((int32_t)GET(ROLE_SKEW)-skew_samples)<=SPS/4);
-    if (mode==GAP || mode==SILENCE) {
-        assert(GET(ROLE_IDLE_SKIPS)==skipped);
+    if (mode==GAP || mode==SILENCE || mode==PACED_GAP) {
+        if (mode==PACED_GAP) {
+            assert(!GET(ROLE_IDLE_SKIPS) && max_gap==2*3 && skipped);
+            assert(GET(ROLE_SEARCHES)==GET(ROLE_RELOCKS) && GET(ROLE_SEARCHES)>0);
+        } else assert(GET(ROLE_IDLE_SKIPS)==skipped);
         if (mode==GAP) assert(skipped);
         assert((mode==SILENCE)==(muted>0));
         assert(GET(ROLE_MISSES)==muted && GET(ROLE_MAX_MISSES)==muted);
@@ -332,18 +380,68 @@ static void run(enum scenario which) {
     if (mode==NO_ID) assert(GET(ROLE_FHS)==16 && !GET(ROLE_POLLS) && GET(ROLE_TIMEOUT)==2);
     if (mode==NO_ACK) assert(GET(ROLE_ID)==1 && GET(ROLE_POLLS)==16 && GET(ROLE_TIMEOUT)==3);
     if (mode==REFUSE) assert(GET(ROLE_REJECT)==0x21 && !GET(ROLE_FHS));
-    if (mode==UNSUPPORTED) assert(!requested && !GET(ROLE_FHS));
+    if (mode==UNSUPPORTED || mode==RECOVER) assert(!requested && !GET(ROLE_FHS));
     if (mode==DROP_FIRST) assert(GET(ROLE_FHS)==2 && GET(ROLE_POLLS)==2);
     if (mode==NO_REPLY) assert(GET(ROLE_TIMEOUT)==1 && !GET(ROLE_FHS));
 }
+static void guest_test(void) {
+    uint8_t bits[400],ac[68];
+    const unsigned c=GUEST_MASK-3;
+    size_t n=guest_beacon(local.lap,local.uap,c,bits);
+    bt_id_packet(local.lap,ac);
+    float i[GUEST_SCAN],q[GUEST_SCAN];
+    for (unsigned corrupt=0;corrupt<=1;corrupt++) {
+        if (corrupt) bits[n-5]^=1;
+        memset(samples,0,sizeof samples);
+        bt_gfsk_modulate(bits,n,SPS,.32f,.5f,0,1.f,i,q);
+        for (size_t j=0;j<n*SPS;j++)
+            samples[2*LEAD_SAMPLES-8+j]=((lrintf(i[j]*150)&1023)<<10)|(lrintf(q[j]*150)&1023);
+        unsigned clock;
+        int edge;
+        bool ok=guest_sync(&guest.rx,samples,ac,local.lap,local.uap,&clock,&edge);
+        assert(ok==!corrupt);
+        if (ok) assert(clock==c && abs(edge-2*LEAD_SAMPLES)<=SPS/4);
+    }
+    struct guest_sink sink={0};
+    struct bt_header h={.lt_addr=1,.type=BT_TYPE_DH1,.seqn=1};
+    uint8_t raw[54];
+    guest_report(raw,0);
+    guest_accept(&sink,h,2,raw,27);
+    assert(!sink.half && !sink.ack);
+    h.lt_addr=GUEST_ADDR;
+    guest_accept(&sink,h,2,raw,27);
+    guest_accept(&sink,h,2,raw,27);
+    assert(sink.half && sink.ack && sink.duplicates==1 && !sink.reports);
+    h.seqn=0;
+    raw[53]=1;
+    guest_accept(&sink,h,1,raw+27,27);
+    assert(!sink.ack && sink.invalid==1 && !sink.reports);
+    raw[53]=GUEST_ADDR;
+    guest_accept(&sink,h,1,raw+27,27);
+    assert(sink.ack && !sink.half && sink.reports==1);
+}
 int main(void) {
     bt_dh_init();
+    guest_test();
     negotiation();
     for (int i=OK;i<=NO_REPLY;i++) run(i);
     run(DELAYED);
     run(PENDING);
     run(MEASURED);
     run(RESYNC);
+    for (step_samples=-10*SPS;step_samples<=10*SPS;step_samples+=2*SPS)
+        if (step_samples) run(RESYNC);
+    for (unsigned i=0;i<4;i++) {
+        const unsigned expected[]={3,1,2,9};
+        assert(role_stride(i*2400)==expected[i]);
+        assert(role_stride((i+1)*2400-1)==expected[i]);
+    }
+    run(MIXED);
+    assert(GET(GUEST_BEACONS)==1 && GET(GUEST_REPORTS)==1 && guest_part==2);
+    assert(!GET(GUEST_LATE) && !GET(GUEST_INVALID) && GET(GUEST_RX)==GET(GUEST_POLLS));
+    run(PACED_GAP);
+    run(PACED);
+    assert(GET(ROLE_STRIDE)==3);
     run(SILENCE);
     run(GAP);
     printf("Longest gap after idle: %u slots\n",max_gap);

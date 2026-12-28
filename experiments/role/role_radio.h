@@ -12,7 +12,7 @@ static unsigned role_mhz(const struct bt_fhs *net, uint32_t c) {
 
 // The ID is still on the old clock. Acquire the first new-clock header
 // independently, in one pass, while the rest of the slot is arriving.
-struct role_window { uint32_t lap; int start; struct work *resume; };
+struct role_window { uint32_t lap; int start,extra; struct work *resume; };
 static void role_reply(void *arg) { reply_work(((struct role_window *)arg)->resume); }
 static size_t role_feed(void *arg, const uint32_t *words, size_t from, size_t count) {
     struct role_window *w=arg;
@@ -21,18 +21,19 @@ static size_t role_feed(void *arg, const uint32_t *words, size_t from, size_t co
         // Match the link loop's idle reacquisition scan and error budget.
         // 2,048 samples cover the preamble and sync with margin on both sides.
         bt_rx_scan_fast(words,128*SPS,w->lap,&d);
-        w->start=LEAD_SAMPLES;
+        int radius=LEAD_SAMPLES+w->extra;
+        w->start=radius;
         if (d.found && d.errors<=5) {
             if (!w->resume) COUNT(ROLE_POLL_SYNC);
             // The sync follows the four-symbol preamble. packet_head
             // centers its search half a symbol before LEAD_SAMPLES.
-            int shift=d.sample-4*SPS-2*LEAD_SAMPLES+SPS/2;
+            int shift=d.sample-4*SPS-LEAD_SAMPLES-radius+SPS/2;
             if (!w->resume) SET(ROLE_POLL_SHIFT,shift);
-            if (shift>=-LEAD_SAMPLES && shift<=LEAD_SAMPLES && !(shift&3))
+            if (shift>=-radius && shift<=radius && !(shift&3))
                 w->start+=shift;
         }
         size_t need=packet_feed(&packet,words+w->start,0,count-w->start);
-        packet.shift+=w->start-LEAD_SAMPLES;
+        packet.shift+=w->start-radius;
         if (w->resume && packet.found) {
             SET(ROLE_RELOCK_SHIFT,packet.shift);
             COUNT(ROLE_RELOCKS);

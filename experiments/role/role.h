@@ -19,13 +19,29 @@ enum {
     // Avoid sampling the new clock right at its frame rollover.
     ROLE_OFFSET_US=1250/4,
 };
+// A physical DS3 spaced fragments by 9 frames (11.25 ms). Compare
+// full rate with two-player turns and two divisors of that observed period.
+// Three-second blocks give ~130 reports at 44 Hz and up to two full cycles after a quick connection.
+static inline unsigned role_stride(unsigned frame) {
+    static const uint8_t frames[]={3,1,2,9};
+    return frames[(frame/(3000000/1250))%sizeof frames];
+}
+
 enum role_phase { ROLE_NEW, ROLE_QUERY, ROLE_REQUEST, ROLE_ACCEPTED, ROLE_FALLBACK, ROLE_CENTRAL, ROLE_ABORT };
 struct role_trial {
     enum role_phase phase;
-    bool known;
+    bool known,stay_peripheral;
     uint8_t features;
     uint32_t due; // old central's 28-bit clock in half slots
 };
+
+// Only the bound DS3 can page this lab. After an unsuccessful handoff
+// accept its next connection on the original clock. Do not disconnect a
+// working link or inherit this decision across a reboot.
+static inline bool role_retry_as_peripheral(unsigned phase,unsigned inputs,unsigned timeout) {
+    return phase==ROLE_ABORT || phase==ROLE_ACCEPTED || (phase==ROLE_CENTRAL && !inputs) ||
+           (phase==ROLE_FALLBACK && timeout);
+}
 
 static inline bool role_due(uint32_t now, uint32_t due) {
     return ((now-due)&ROLE_CLOCK_MASK) < (1u<<27);
@@ -93,7 +109,8 @@ static inline bool role_lmp(struct role_trial *r, struct bt_host *h,
     }
     if (p[0]==(LMP_HOST_CONNECTION<<1)) {
         if (n!=1 || r->phase!=ROLE_NEW) return true;
-        if (r->known) role_request(r,h,self,clock);
+        if (r->stay_peripheral) role_complete(r,h,false);
+        else if (r->known) role_request(r,h,self,clock);
         else {
             uint8_t req[9]={ROLE_FEATURES_REQ<<1|1,ROLE_BITS|(SPP_MAX_SLOTS>1?3:0),4};
             if (!bt_host_queue(h,3,req,sizeof req)) {
