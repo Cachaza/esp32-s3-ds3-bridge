@@ -34,6 +34,7 @@ static size_t role_feed(void *arg, const uint32_t *words, size_t from, size_t co
         size_t need=packet_feed(&packet,words+w->start,0,count-w->start);
         packet.shift+=w->start-LEAD_SAMPLES;
         if (w->resume && packet.found) {
+            SET(ROLE_RELOCK_SHIFT,packet.shift);
             COUNT(ROLE_RELOCKS);
             unsigned slots=packet_slots(packet.h.type);
             if (slots>1) render_reply(w->resume,slots);

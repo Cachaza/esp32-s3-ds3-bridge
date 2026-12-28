@@ -229,12 +229,15 @@ static void session(bool usb,bool rf,bool automatic) {
                 SET(RX,s.rx_packets); SET(TX,s.tx_packets); SET(CRC,s.crc_errors); SET(LATE,s.late_slots);
                 if (!usb) {
 #ifdef DS3_ROLE_LAB
-                    printf("ROLE peer=%u state=%u features=%x instant=%u reject=%x fhs=%u id=%u poll=%u ack=%u late=%u full=%u timeout=%u central_inputs=%u\n",
+                    printf("ROLE peer=%u state=%u features=%x instant=%u reject=%x fhs=%u id=%u poll=%u ack=%u late=%u full=%u timeout=%u central_inputs=%u"
+                           " misses=%u max_misses=%u idle_skips=%u searches=%u relocks=%u skew_samples=%d relock_samples=%d\n",
                            (unsigned)GET(PEERS),(unsigned)GET(ROLE_STATE),(unsigned)GET(ROLE_FEATURES),
                            (unsigned)GET(ROLE_INSTANT),(unsigned)GET(ROLE_REJECT),(unsigned)GET(ROLE_FHS),
                            (unsigned)GET(ROLE_ID),(unsigned)GET(ROLE_POLLS),(unsigned)GET(ROLE_ACK),
                            (unsigned)GET(ROLE_LATE),(unsigned)GET(ROLE_FULL),(unsigned)GET(ROLE_TIMEOUT),
-                           (unsigned)GET(ROLE_INPUTS));
+                           (unsigned)GET(ROLE_INPUTS),(unsigned)GET(ROLE_MISSES),(unsigned)GET(ROLE_MAX_MISSES),
+                           (unsigned)GET(ROLE_IDLE_SKIPS),(unsigned)GET(ROLE_SEARCHES),(unsigned)GET(ROLE_RELOCKS),
+                           (int)GET(ROLE_SKEW),(int)GET(ROLE_RELOCK_SHIFT));
 #endif
                     printf("STAT");
                     for(int i=0;i<TRACE_COUNT;i++) printf(" %lu",(unsigned long)GET(i));

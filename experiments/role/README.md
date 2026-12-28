@@ -8,7 +8,7 @@ The [serial capture](ds3-capture.csv) covers one successful handoff. The DS3 adv
 
 The ID arrived four samples early. The POLL reply needed a further correction of **+36 samples (2.25 µs)** at 16 MS/s. The old decoder searched only four samples either side of the ID prediction. The lab now locates the new sync word independently while the rest of the packet arrives. The host test includes those measured shifts. Earlier trials that relied on ID timing alone timed out. One of them still delivered 1,297 reports after fallback, showing why a lit LED alone is inconclusive.
 
-**Throughput still needs work.** From 8.6206 to 29.8724 seconds in the capture the input count rose from zero to 425, about 20 reports/s. All 425 reached the mapper. The driver marked 152 packet attempts for retry, including weak symbols and CRC failures. This counter does not measure lost gamepad reports. The serial logger samples counters in sequence, so adjacent fields can differ by one while a report arrives. The 30-second diagnostic timer ended the run. There was no USB gamepad or latency measurement in this test.
+**Throughput still needs work.** From 8.6206 to 29.8724 seconds in the capture the input count rose from zero to 425, about 20 reports/s. All 425 reached the mapper. The retry counter rose from 7 to 152 over that interval, covering 145 packet attempts with weak symbols or CRC failures. This counter does not measure lost gamepad reports. The serial logger samples counters in sequence, so adjacent fields can differ by one while a report arrives. The 30-second diagnostic timer ended the run. There was no USB gamepad or latency measurement in this test.
 
 The normal firmware still uses the single-player driver. The build tool makes a second copy of the pinned [yu1745 driver](https://github.com/yu1745/esp32s3-classic-bt/tree/f0adc3366c8cab58a45f3218321f99901154dcd3) and applies [the lab changes](link.patch) only to that copy. The Studio packaging script forces the experiment off.
 
@@ -55,7 +55,18 @@ Open the receiver's native serial console, confirm the `ROLE idle` banner, send 
 | `late`, `full` | Handoff transmissions that missed their lead time and queue capacity failures. A stale queued switch can abort the trial to avoid retransmitting an expired instant. |
 | `central_inputs` | Complete inputs accepted while the S3 owns the link. Look for an increasing count, with `state=5` and `ack=1` on the same connection. |
 
-The five values after `central_inputs` in each lab `STAT` line describe the latest handoff. They give the ID timing correction, completed POLL captures, peak amplitude at the header, number of matching sync words and last timing correction relative to ID. Read the two corrections as signed 32-bit sample counts at 16 samples/µs. A strong signal alone cannot identify the sender. Current builds append two more counts, searches and successful header reacquisitions after a gap.
+The five values after `central_inputs` in each lab `STAT` line describe the latest handoff. They give the ID timing correction, completed POLL captures, peak amplitude at the header, number of matching sync words and last timing correction relative to ID. Read the two corrections as signed 32-bit sample counts at 16 samples/µs. A strong signal alone cannot identify the sender. The original capture recorded 12,579 transmissions and 9,052 received headers between the first and last snapshots. The totals alone cannot identify individual missed replies or establish periodic dropouts at intervals shorter than the 250 ms log period.
+
+New lab builds append the following fields to `STAT` in table order and print them by name on `ROLE`. They reset for each incoming connection and track only the period when the S3 owns the link.
+
+| Field | Reading |
+| --- | --- |
+| `searches`, `relocks` | Wide timing searches after a gap and searches that found a valid header. Scheduled gaps can also trigger a search. |
+| `misses`, `max_misses` | Completed captures without a valid header and the longest consecutive run of those captures. A valid NULL reply ends a run. Skipped polls and radio timeouts do not count as captures. |
+| `idle_skips` | Transmit opportunities deliberately skipped by the idle polling policy. |
+| `skew_samples`, `relock_samples` | Current receive timing offset and the last successful wide search correction, signed at 16 samples/µs. Read the latter only after a relock. |
+
+The host test compares two simulated 70 ms input gaps during HID setup. With valid NULL replies it observed seven skipped polls and zero misses. With the peer silent it observed 56 consecutive misses and zero skips. The test checks the counters against the simulated radio's actual transmit times and withheld replies.
 
 The first live capture predates the recovery change. In the simulator, moving the observed 36-sample step to the first report after setup left the narrow tracking loop unable to receive the report. The lab now searches for the sync word again after a missed answer, keeping the transmit clock fixed. The same test recovers on its first search. This experiment does not establish how often timing slips during actual play.
 

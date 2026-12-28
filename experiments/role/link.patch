@@ -33,7 +33,7 @@
  /* Both roles are one loop over frames of the peer's slot and ours after it. Render our packet while listening, then
   * send it only if the received header confirms the predicted acknowledgement and any payload has a valid CRC.
   * The peripheral follows the central's slots, and stays silent if the prediction failed. The central keeps its own and
-@@ -251,6 +261,23 @@
+@@ -251,6 +261,29 @@
  {
  	static struct bt_host host;
  	static uint8_t cac[68], gains[79];
@@ -53,11 +53,17 @@
 +	SET(ROLE_INPUTS,0);
 +	SET(ROLE_SEARCHES,0);
 +	SET(ROLE_RELOCKS,0);
++	SET(ROLE_MISSES,0);
++	SET(ROLE_MAX_MISSES,0);
++	SET(ROLE_IDLE_SKIPS,0);
++	SET(ROLE_SKEW,0);
++	SET(ROLE_RELOCK_SHIFT,0);
++	unsigned missed_replies=0;
 +restart_link:;
  	const struct bt_fhs *const fhs = s->fhs;
  	const uint32_t central = ((fhs->uap & 15u) << 24) | fhs->lap, first = s->first;
  	struct work work = { .l = l, .h = &host, .fhs = fhs, .master = s->master, .central = central,
-@@ -264,13 +291,15 @@
+@@ -264,13 +297,15 @@
  
  	memcpy(work.peer, s->peer, sizeof(work.peer));
  	bt_id_packet(fhs->lap, cac);
@@ -75,7 +81,7 @@
  		const uint8_t pdu = LMP_HOST_CONNECTION << 1;
  		bt_host_queue(&host, 3, &pdu, 1);
  	}
-@@ -278,6 +307,26 @@
+@@ -278,6 +313,26 @@
  	for (uint64_t k = 0; k - last < IDLE_FRAMES; k++) {
  		const uint32_t c = (first + k*4) & 0xfffffff;
  		uint64_t at = epoch + k*FRAME;
@@ -102,7 +108,7 @@
  		const bool deaf = work.deaf;
  		if (!heard && k > START_FRAMES) return 1;
  		work.deaf = s->master; /* until we send */
-@@ -285,8 +334,18 @@
+@@ -285,8 +340,18 @@
  			yielded = k;
  			if (!SLEEPS) vTaskDelay(1);
  		}
@@ -122,7 +128,7 @@
  		radio_gain(gains[ch]);
  		if ((rc = radio_tune(2402 + ch)) != 0) break;
  
-@@ -305,11 +364,13 @@
+@@ -305,15 +370,18 @@
  		uint64_t t0;
  		if (radio_now() > at - 8*US) { work.sent = 0; l->stats.late_slots++; continue; }
  		const uint32_t *words;
@@ -138,7 +144,12 @@
  				reply_work(&work);
  				if ((rc = work.rc) != 0) break;
  				packet.h = (struct bt_header){ .type = BT_TYPE_NULL };
-@@ -343,7 +404,14 @@
+ 			} else {
++				if (s==&promoted) COUNT(ROLE_IDLE_SKIPS);
+ 				serve_host(&work);
+ 				radio_sleep_until((uint32_t)at);
+ 				while (radio_now() < at) {
+@@ -343,7 +411,14 @@
  			work.deaf = false;
  			packet_begin(&packet, cac, fhs->lt_addr, fhs->uap, (c >> 1) & 63);
  #if CONFIG_CLASSIC_SPP_MULTI_SLOT
@@ -154,7 +165,7 @@
  #else
  			rc = radio_capture(PACKET_SAMPLES, at + skew - 8*US, &words, &t0, reply_work, &work);
  #endif
-@@ -361,6 +429,7 @@
+@@ -361,13 +436,23 @@
  #endif
  			if (l->rx_gain < 0) gains[ch] = adapt(gains[ch], packet.amp, packet.synced);
  			l->stats.rx_gain = gains[ch];
@@ -162,7 +173,25 @@
  			if (!packet.found) {
  				l->stats.missed_slots++;
  				if (!s->master) continue;
-@@ -424,6 +493,8 @@
++				if (s==&promoted) {
++					COUNT(ROLE_MISSES);
++					if (++missed_replies>GET(ROLE_MAX_MISSES)) SET(ROLE_MAX_MISSES,missed_replies);
++				}
+ 				again = true;
+ 				packet.h = (struct bt_header){ .type = BT_TYPE_NULL };
+-			} else if (s->master) skew += packet.shift*RADIO_SAMPLE;
+-			else {
++			} else if (s->master) {
++				skew += packet.shift*RADIO_SAMPLE;
++				if (s==&promoted) {
++					missed_replies=0;
++					SET(ROLE_SKEW,skew/RADIO_SAMPLE);
++				}
++			} else {
+ 				epoch += packet.shift*RADIO_SAMPLE;
+ 				at += packet.shift*RADIO_SAMPLE;
+ 			}
+@@ -424,11 +509,16 @@
  			render_reply(&work, slots);
  			if ((rc = work.rc) != 0) break;
  		}
@@ -171,7 +200,16 @@
  		const struct bt_header resp = work.resp;
  		const size_t pending = host.count;
  		const bool detached = size && llid == 3 && data[0] >> 1 == LMP_DETACH;
-@@ -703,6 +774,7 @@
+ 		if (payload || pending) busy = k;
+-		if (s->master ? !deaf && !pending && k - busy > BUSY_FRAMES : h.type == BT_TYPE_NULL && !pending) goto idle;
++		if (s->master ? !deaf && !pending && k - busy > BUSY_FRAMES : h.type == BT_TYPE_NULL && !pending) {
++			if (s==&promoted) COUNT(ROLE_IDLE_SKIPS);
++			goto idle;
++		}
+ 		/* A refused acknowledgement invalidates the predicted packet. Stay silent for one slot. */
+ 		if (resp.type != BT_TYPE_NULL && resp.type != BT_TYPE_POLL && (!pending || resp.seqn != seq)) continue;
+ 		const uint64_t target = at + slots*SLOT;
+@@ -703,6 +793,7 @@
  		.lap = (mac[3] << 16) | (mac[4] << 8) | mac[5],
  		.sr = 1, .class_of_device = l->class_of_device,
  	};

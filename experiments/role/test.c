@@ -60,7 +60,7 @@ static void negotiation(void) {
 
 // Fake one bound peer on a deterministic clock. Radio input is modulated
 // baseband samples, output is decoded from the driver's actual staged bits.
-enum scenario { OK, REFUSE, UNSUPPORTED, NO_ID, NO_ACK, DROP_FIRST, NO_REPLY, DELAYED, PENDING, OFFSET, STEP, MEASURED, RESYNC, GAP };
+enum scenario { OK, REFUSE, UNSUPPORTED, NO_ID, NO_ACK, DROP_FIRST, NO_REPLY, DELAYED, PENDING, OFFSET, STEP, MEASURED, RESYNC, GAP, SILENCE };
 static enum scenario mode;
 static int skew_samples;
 static bool name_reply;
@@ -89,7 +89,7 @@ static void changed(bool open,const uint8_t peer[6]) { (void)open; (void)peer; }
 static void ready(void) {}
 static uint32_t instant;
 static int last_tx;
-static unsigned wait_start,max_gap;
+static unsigned wait_start,max_gap,skipped,muted;
 static unsigned sent,confirmed;
 uint64_t radio_now(void) { return now; }
 void radio_sleep_until(uint32_t t) { if (t>now) now=t; }
@@ -123,8 +123,11 @@ int radio_send(uint64_t t,unsigned next) {
     unsigned s=slot(t);
     if (new_net()) assert(t==origin()+s*SLOT);
     assert(t>=now+RADIO_LEAD_US*US && (int)s>last_tx);
-    if (mode==GAP && wait_start && !GET(ROLE_INPUTS) && s-(unsigned)last_tx>max_gap)
-        max_gap=s-last_tx;
+    if ((mode==GAP || mode==SILENCE) && wait_start && !GET(ROLE_INPUTS)) {
+        unsigned gap=s-last_tx;
+        if (gap>max_gap) max_gap=gap;
+        skipped+=gap/2-1; // one transmit opportunity per slot pair
+    }
     last_tx=s;
     assert(s<400);
     rx_mhz=next;
@@ -204,8 +207,11 @@ static void synthesize(uint64_t at) {
         uint8_t seq=1;
         uint8_t kind=net==&old ? BT_TYPE_POLL : BT_TYPE_NULL, llid=3;
         if (net==&local && setup && hid_acked<sizeof inbound/sizeof *inbound) {
-            if (mode==GAP && hid_acked==7 && !wait_start) wait_start=s;
-            if (mode!=GAP || !wait_start || s-wait_start>=2*(BUSY_FRAMES+2*POLL_FRAMES)) {
+            // Same quiet period with valid NULL replies or no RF response.
+            if ((mode==GAP || mode==SILENCE) && hid_acked==7 && !wait_start) wait_start=s;
+            if (wait_start && s-wait_start<2*(BUSY_FRAMES+2*POLL_FRAMES)) {
+                if (mode==SILENCE) { muted++; return; }
+            } else {
                 kind=inbound[hid_acked].kind;
                 llid=inbound[hid_acked].llid;
                 len=inbound[hid_acked].len;
@@ -273,10 +279,13 @@ static void run(enum scenario which) {
     memset(trace,0,sizeof trace);
     // A previous connection in the same 30 s trial left diagnostics.
     SET(ROLE_ACK,1); SET(ROLE_INPUTS,17); SET(ROLE_ID,1);
+    SET(ROLE_MISSES,1); SET(ROLE_MAX_MISSES,1); SET(ROLE_IDLE_SKIPS,1);
+    SET(ROLE_SKEW,1); SET(ROLE_RELOCK_SHIFT,1);
     name_reply=false;
     role_self=local;
     mode=which;
     last_tx=-1;
+    wait_start=max_gap=skipped=muted=0;
     sent=confirmed=0;
     now=0;
     requested=answered=complete=promoted=setup=false;
@@ -292,7 +301,22 @@ static void run(enum scenario which) {
         assert(GET(ROLE_POLL_SYNC)==1 && GET(ROLE_POLL_RX)==1);
         assert(abs((int32_t)GET(ROLE_POLL_SHIFT)-skew_samples)<=SPS/4);
     }
-    if (mode==RESYNC) assert(GET(ROLE_SEARCHES)==1 && GET(ROLE_RELOCKS)==1);
+    if (mode==RESYNC) {
+        assert(GET(ROLE_SEARCHES)==1 && GET(ROLE_RELOCKS)==1);
+        assert(GET(ROLE_MISSES)==1 && GET(ROLE_MAX_MISSES)==1 && !GET(ROLE_IDLE_SKIPS));
+        assert(abs((int32_t)GET(ROLE_RELOCK_SHIFT)-36)<=SPS/4);
+    }
+    if (mode==STEP) assert(abs((int32_t)GET(ROLE_SKEW)-skew_samples)<=SPS/4);
+    if (mode==GAP || mode==SILENCE) {
+        assert(GET(ROLE_IDLE_SKIPS)==skipped);
+        if (mode==GAP) assert(skipped);
+        assert((mode==SILENCE)==(muted>0));
+        assert(GET(ROLE_MISSES)==muted && GET(ROLE_MAX_MISSES)==muted);
+    }
+    if (!promoted) {
+        assert(!GET(ROLE_MISSES) && !GET(ROLE_MAX_MISSES) && !GET(ROLE_IDLE_SKIPS));
+        assert(!GET(ROLE_SKEW) && !GET(ROLE_RELOCK_SHIFT));
+    }
     if (mode==MEASURED) {
         // Physical capture, -4 samples on ID and another +36 on POLL.
         assert((int32_t)GET(ROLE_ID_SHIFT)==-4 && GET(ROLE_POLLS)==1);
@@ -320,6 +344,7 @@ int main(void) {
     run(PENDING);
     run(MEASURED);
     run(RESYNC);
+    run(SILENCE);
     run(GAP);
     printf("Longest gap after idle: %u slots\n",max_gap);
     assert(max_gap<=4);
