@@ -96,7 +96,7 @@ The goal is to preserve the cadence of the working single-player receiver when a
 
 The 54 bytes on the air include a 49-byte input, one HID transaction byte and a four-byte L2CAP header. Two 27-byte DH1 payloads can carry that report. A DM1 payload holds 17 bytes because it includes extra error correction, so an all-DM1 report takes four packets. Mixed reports can take three. In run6 all 313 four-part reports began with DM1. The receiver still accepts all three layouts.
 
-Once the S3 takes over the clock, the lab stops advertising a five-slot allowance or sending an unsolicited rate preference at setup. If the controller enables rate requests after setup with `LMP_AUTO_RATE`, the S3 asks once for a single-slot packet without FEC (DH1). [Bluetooth Core, Vol 2, Part C, §4.1.7](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core_v7.0/out/en/br-edr-controller/link-manager-protocol-lmp--specification.html) lets the sender ignore the preference. CRC, weak-symbol checks and retries remain active. Whether this DS3 enables the request or switches to DM1 less often is still open.
+Once the S3 takes over the clock, the lab stops advertising a five-slot allowance or sending an unsolicited rate preference at setup. If the controller enables rate requests after setup with `LMP_AUTO_RATE`, the S3 asks once for a single-slot packet without FEC (DH1). [Bluetooth Core, Vol 2, Part C, §4.1.7](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core_v7.0/out/en/br-edr-controller/link-manager-protocol-lmp--specification.html) lets the sender ignore the preference. CRC, weak-symbol checks and retries remain active. In run10 the DS3 enabled rate requests once and the receiver queued one preference. The DS3 still used both packet types.
 
 Each `RATE` line shows cumulative counters since the latest connection. `auto` counts valid auto-rate notices, including early or repeated ones. `preferred` counts preferences queued after setup. `dm1` and `dh1` count accepted, nonduplicate ACL data fragments, including channel setup. `weak` counts payloads retried for weak symbols after passing CRC. `saved` counts guest polls skipped during confirmed idle time. These fields follow the original guest counters in `STAT`. Use `INPUT` to measure complete reports and compare first packet types (3 for DM1, 4 for DH1).
 
@@ -118,11 +118,21 @@ The [mixed capture](mixed.csv) lists cumulative counters every 250 ms while gues
 
 In run9 one physical DS3 and one emulated controller sent reports to the same S3. Between 9.8717 and 11.6217 seconds, DS3 inputs advanced from 8 to 83 and guest reports from 6 to 84. That's **75 physical and 78 emulated inputs over the same 1.75 seconds** (approximately 43 and 45 Hz). These are short, rounded estimates from successive counter snapshots. The guest finished with 89 verified reports, 19 CRC failures, four duplicates, zero invalid tags and zero late guest transmissions. The emulator independently recorded 89 acknowledged inputs. Across the whole DS3 session, including the time after the guest left, the physical rate was 36.03 Hz. A sustained 44 Hz on the real controller remains an open goal.
 
+### 18-second hardware test
+
+Run10 used firmware `d191b1c` with a physical DS3 and a second S3 emulating player two. The emulator acknowledged all 800 reports and recorded 240 retries and zero late sends. The receiver counted 800 valid guest reports, 151 guest CRC failures, 24 duplicates, two late guest transmissions and zero invalid tags. It skipped 2,103 idle guest polls. The last two seconds of the receiver's guest budget included polls after the emulator stopped.
+
+The [receiver snapshots](run10-counters.csv) at 2.3668 and 20.1173 seconds are the first and last with the guest count above zero and below 800. Over those 17.7505 seconds, the physical count rose from 6 to 626 (**34.93 Hz**) and the emulated count from 5 to 794 (**44.45 Hz**). Each snapshot uses the serial reader's time for the `ROLE` line, followed by `RATE` and `GUEST` counters in the same print cycle.
+
+The [physical input timestamps](run10-inputs.csv) use receiver microseconds relative to the first accepted fragment. Reports 7–626 include 440 two-part, 18 three-part and 162 four-part reports. Across the 619 intervals within this window, the median gap was 22.50 ms, p95 was 48.75 ms and the longest gap was 60 ms. The median gap ending at a two-part report was 22.50 ms. For a four-part report it was 45 ms. Four-part reports accounted for 3.52 of the 3.78 extra seconds above a steady 22.5 ms cadence.
+
+The DS3 returned to 42.88 Hz during the [final single-frame polling block](cadence.csv) after the guest left. Both the traffic and polling interval changed, so the trial cannot separate their effects. A useful comparison would keep three-frame polling on the same connection and alternate periods with and without guest traffic. The current lab has demonstrated simultaneous reception, with the physical pad still below the single-player target.
+
 ### Longer simulation
 
 The host regression drives the generated receiver with two simulated sources. The guest starts in the first player's 70 ms quiet interval, so it gets three extra reports. The test delivered 800 player-one reports at 22.5 ms intervals and 803 acknowledged guest reports, with 2,412 guest polls sent and 2,401 skipped. It loses a final acknowledgment, the first half of the next report and an idle reply. It checks every subsequent guest deadline, the real link's hop and whitening seed, and both input streams. A separate peer enables rate requests, ignores the DH1 preference and successfully delivers the input in four DM1 fragments.
 
-These checks exercise scheduling and decoding on the host. A new physical capture is needed to measure the effect on radio losses and sustained report rate. The regular one-player build excludes these experiments.
+These checks exercise scheduling and decoding on the host. The hardware results above include radio losses that the simulation does not reproduce. The regular one-player build excludes these experiments.
 
 ### Gaming comparison after restoring the receiver
 
