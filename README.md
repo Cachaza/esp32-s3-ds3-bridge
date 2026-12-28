@@ -4,9 +4,9 @@
 
 [**Build your receiver**](docs/setup.md) · [**Get S3 Studio**](https://github.com/Cachaza/s3-studio/releases/tag/v0.1.0) · [Compatibility](#compatibility) · [How the radio works](#how-the-radio-works)
 
-I took the receiver from my [ExpressLRS project](https://github.com/Cachaza/esp32-s3-elrs-tx) and plugged it into my Apple Silicon Mac. Now I press **PS** on a PS3 controller and the Mac thinks I’ve plugged in a PS4 controller.
+I wanted to play games on my Apple Silicon Mac with the PS3 controller I already owned. Now I press **PS** on my DualShock 3 and macOS sees a USB DualShock 4. When I turn the controller off, the player slot opens up again.
 
-The surprise is that the ESP32-S3 can [speak Bluetooth Classic in software](#how-the-radio-works) using its built-in radio. No extra radio module, controller modifications or background app.
+The DualShock 3 uses Bluetooth Classic. The ESP32-S3 officially supports only Bluetooth LE, so the firmware [handles Bluetooth Classic in software](#how-the-radio-works) using the board’s built-in radio. No extra radio module, controller modifications or background app.
 
 ## Get connected
 
