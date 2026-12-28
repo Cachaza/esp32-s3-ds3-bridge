@@ -2,15 +2,57 @@
 #include <stdio.h>
 #include <string.h>
 #include "profile.h"
+static void test_varied(void) {
+    const int64_t start=INT64_C(4294967296)-10000;
+    for (int hz=1;hz<=10;hz++) {
+        repeat_t r={0};
+        int prev=0, edge=0, min=2000000, max=0, presses=0;
+        bool down=false;
+        for (int t=0;presses<=1000;t+=1000) {
+            assert(t<1100000000);
+            bool next=!repeat_step(&r,hz,true,true,start+t,start+t/22500*22500);
+            if (!t) assert(next);
+            if (next==down) continue;
+            if (t) assert(t-edge>=45000);
+            edge=t;
+            down=next;
+            if (!down) continue;
+            int gap=t-prev;
+            if (presses) {
+                if (gap<min) min=gap;
+                if (gap>max) max=gap;
+                assert((gap+1000)*hz>=920000 && (gap-1000)*hz<=1080000);
+            }
+            // One USB tick of rounding, plus <2 us of half-period truncation.
+            int64_t error=(int64_t)t*hz-(int64_t)presses*1000000;
+            assert(error>=-40000-2*hz && error<=40000+1000*hz);
+            prev=t;
+            presses++;
+        }
+        assert(min*hz<1000000 && max*hz>1000000);
+        printf("PASS %d Hz, 1000 intervals: %d..%d ms, mean %.3f ms\n",hz,min/1000,max/1000,prev/1000000.);
+        assert(!repeat_step(&r,hz,true,false,start+prev+1,start+prev));
+        assert(!r.rate);
+    }
+    repeat_t r={0};
+    assert(!repeat_step(&r,10,true,true,0,0));
+    assert(repeat_step(&r,10,true,true,60000,0));
+    assert(repeat_step(&r,10,true,true,300000,0)); // no fresh report
+    assert(!repeat_step(&r,10,true,true,301000,301000));
+    assert(r.next>=346000); // no shortened catch-up press
+    assert(!repeat_step(&r,5,true,true,302000,302000) && r.rate==5);
+    assert(!repeat_step(&r,5,false,true,303000,303000) && r.next==403000);
+}
+
 static void test_repeat(void) {
     profile_t p=DEFAULT_PROFILE;
     repeat_t r={0};
     bool held=true;
     const int64_t start=INT64_C(4294967296)-10000;
-    assert(!repeat_step(&r,0,held,start,start));
+    assert(!repeat_step(&r,0,false,held,start,start));
     for (unsigned hz=1;hz<=255;hz++) {
         p.turbo=hz;
-        bool allowed=(hz&127)<=10;
+        bool allowed=(hz&63)<=10 && ((hz&63) || !(hz&64));
         assert(valid_profile(&p)==allowed);
         if (!allowed || hz>10) continue;
         // Count actual edges on the 1 ms retry tick across uint32 wrap.
@@ -18,27 +60,27 @@ static void test_repeat(void) {
         bool down=false;
         for (int us=0;us<1000000;us+=1000) {
             int64_t now=start+us;
-            bool next=!repeat_step(&r,hz,held,now,start+us/22500*22500);
+            bool next=!repeat_step(&r,hz,false,held,now,start+us/22500*22500);
             if (next!=down) { if(next) presses++; else releases++; }
             down=next;
         }
         assert(presses==hz && releases==hz && !down);
-        assert(!repeat_step(&r,hz,false,start+1000000,start+1000000));
+        assert(!repeat_step(&r,hz,false,false,start+1000000,start+1000000));
         assert(!r.rate);
     }
     // A held sample alone must never produce a second press after link loss.
-    assert(!repeat_step(&r,10,held,0,0));
-    assert(repeat_step(&r,10,held,50000,0));
-    assert(repeat_step(&r,10,held,100000,0));
-    assert(!repeat_step(&r,10,held,101000,101000));
-    assert(repeat_step(&r,10,held,150000,150000));
-    assert(!repeat_step(&r,0,held,151000,150000));
+    assert(!repeat_step(&r,10,false,held,0,0));
+    assert(repeat_step(&r,10,false,held,50000,0));
+    assert(repeat_step(&r,10,false,held,100000,0));
+    assert(!repeat_step(&r,10,false,held,101000,101000));
+    assert(repeat_step(&r,10,false,held,150000,150000));
+    assert(!repeat_step(&r,0,false,held,151000,150000));
     assert(!r.rate);
-    assert(!repeat_step(&r,8,held,152000,152000));
-    assert(!repeat_step(&r,8,false,153000,153000));
-    assert(!repeat_step(&r,8,held,154000,154000));
-    assert(!repeat_step(&r,8,held,216000,216000));
-    assert(repeat_step(&r,8,held,217000,216000));
+    assert(!repeat_step(&r,8,false,held,152000,152000));
+    assert(!repeat_step(&r,8,false,false,153000,153000));
+    assert(!repeat_step(&r,8,false,held,154000,154000));
+    assert(!repeat_step(&r,8,false,held,216000,216000));
+    assert(repeat_step(&r,8,false,held,217000,216000));
     puts("PASS R1 Turbo rates, first press, release, re-press, disable, stale sample and timer wrap");
 }
 static void test_switch(void) {
@@ -116,28 +158,29 @@ static void test_rate(void) {
 }
 static void test_burst(void) {
     bool held=true;
+    for (int vary=0;vary<=1;vary++)
     for (int mode=1;mode<=2;mode++) for (int hz=1;hz<=10;hz++) for(int hold=0;hold<=1;hold++) {
         fire_t f={0};
         bool down=false;
         int edges=0;
         for (int t=0;t<=5500000;t+=1000) {
             bool input=hold || t<23000;
-            bool next=fire_step(&f,hz,mode,input,false,t,t/22500*22500);
+            bool next=fire_step(&f,hz,vary,mode,input,false,t,t/22500*22500);
             if (next && !down) edges++;
             down=next;
         }
         assert(!down && edges==(mode==1?3:5));
-        assert(!fire_step(&f,hz,mode,false,false,5501000,5501000));
-        assert(fire_step(&f,hz,mode,held,false,5502000,5502000));
-        assert(!fire_step(&f,hz,mode,false,true,5503000,5503000));
-        assert(!fire_step(&f,hz,mode,false,false,6503000,6503000));
+        assert(!fire_step(&f,hz,vary,mode,false,false,5501000,5501000));
+        assert(fire_step(&f,hz,vary,mode,held,false,5502000,5502000));
+        assert(!fire_step(&f,hz,vary,mode,false,true,5503000,5503000));
+        assert(!fire_step(&f,hz,vary,mode,false,false,6503000,6503000));
     }
     fire_t f={0};
-    assert(fire_step(&f,10,2,held,false,0,0));
-    assert(!fire_step(&f,10,2,false,false,50000,0));
-    assert(!fire_step(&f,10,2,false,false,100000,0));
-    assert(!fire_step(&f,0,2,false,false,101000,101000));
-    assert(fire_step(&f,0,2,held,false,102000,102000));
+    assert(fire_step(&f,10,false,2,held,false,0,0));
+    assert(!fire_step(&f,10,false,2,false,false,50000,0));
+    assert(!fire_step(&f,10,false,2,false,false,100000,0));
+    assert(!fire_step(&f,0,false,2,false,false,101000,101000));
+    assert(fire_step(&f,0,false,2,held,false,102000,102000));
     puts("PASS 3/5 tap bursts, 1..10 Hz, re-arm, held button, cancellation and stale input");
 }
 static void test_r2(void) {
@@ -212,6 +255,7 @@ int main(void) {
     test_rate(); test_burst(); test_options(); test_r2();
     test_switch();
     test_repeat();
+    test_varied();
     profile_t p=DEFAULT_PROFILE;
     pad_t a=NEUTRAL;
     for (int i=0;i<256;i++) {

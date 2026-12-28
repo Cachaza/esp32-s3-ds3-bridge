@@ -221,7 +221,8 @@ static void session(bool usb,bool rf,bool automatic) {
             uint8_t rate=shortcut.paused ? 0 : shortcut.hz;
             // An early fragment can cancel a burst before its full report.
             if ((pad.buttons&PS_MASK) && fire.remaining) shortcut.used=true;
-            bool pressed=live && fire_step(&fire,rate,profile.options&BURST_MASK,
+            bool pressed=live && fire_step(&fire,rate,profile.turbo&TURBO_VARY,
+                                           profile.options&BURST_MASK,
                                            trigger_held(&shortcut,&profile,source),
                                            pad.buttons&PS_MASK,now,fresh);
             if (dirty_out || pressed!=firing) {

@@ -15,14 +15,14 @@ _Static_assert(sizeof(profile_t)==32, "Studio wire format must be 32 bytes");
 
 // Four two-bit options in the formerly zero byte. Zero keeps legacy behavior.
 // 10 Hz leaves two complete 22.5 ms reports per 50 ms half-cycle.
-// D3 byte 30 keeps legacy R1 rates unchanged. Bit 7 selects physical R2.
-enum { TURBO_R2=0x80, MAX_HZ=10, BURST_MASK=3, AIM_SHIFT=2, LEFT_SHIFT=4, RIGHT_SHIFT=6 };
-static inline uint8_t turbo_hz(const profile_t *p) { return p->turbo & ~TURBO_R2; }
+// D3 byte 30 keeps legacy R1 rates unchanged. Bit 7 selects R2, bit 6 varies timing.
+enum { TURBO_R2=0x80, TURBO_VARY=0x40, MAX_HZ=10, BURST_MASK=3, AIM_SHIFT=2, LEFT_SHIFT=4, RIGHT_SHIFT=6 };
+static inline uint8_t turbo_hz(const profile_t *p) { return p->turbo & ~(TURBO_R2|TURBO_VARY); }
 static inline unsigned aim_button(const profile_t *p) { return (p->options>>AIM_SHIFT)&3; }
 static inline bool valid_profile(const profile_t *p) {
     if (p->version!=1 || p->aim>2 || p->gain>200 || p->invert>1 || p->strong>100 ||
         p->weak>1 || turbo_hz(p)>MAX_HZ || aim_button(p)==3 ||
-        (p->options&BURST_MASK)==3 || (!turbo_hz(p) && (p->options&BURST_MASK))) return false;
+        (p->options&BURST_MASK)==3 || (!turbo_hz(p) && ((p->options&BURST_MASK) || (p->turbo&TURBO_VARY)))) return false;
     for (int i=0;i<2;i++)
         if (p->dead[i]>=100 || p->anti[i]>100 || p->curve[i]>2 || p->hair[i]>100) return false;
     for (int i=0;i<16;i++) if (p->map[i]>16) return false;
@@ -117,25 +117,45 @@ static inline pad_t turbo_source(const turbo_switch_t *s,pad_t raw) {
 // At 10 taps/s each half-cycle still spans two measured 22.5 ms DS3 periods.
 typedef struct {
     int64_t next, released_at;
-    uint32_t half_us;
-    uint8_t rate;
-    bool up;
+    uint32_t half_us, random;
+    int32_t offset;
+    uint8_t rate, remainder;
+    bool up, vary;
 } repeat_t;
 
-static inline bool repeat_step(repeat_t *r,uint8_t hz,bool held,int64_t now,int64_t fresh) {
+// Set both phases once per press. The difference between successive offsets
+// telescopes, so each press stays within 4% of its nominal start time.
+// At 10 Hz the shortest phase is 46 ms: two 22.5 ms reports + one USB tick.
+static inline void repeat_interval(repeat_t *r) {
+    uint32_t x=r->random; // xorshift32, seeded at the start of the hold
+    x^=x<<13; x^=x>>17; x^=x<<5;
+    r->random=x;
+    int32_t span=20000/r->rate; // 4% of a half-period in microseconds
+    int32_t offset=(int32_t)(x%(2*span+1))-span;
+    int32_t numerator=500000+r->remainder;
+    r->half_us=numerator/r->rate+offset-r->offset;
+    r->remainder=numerator%r->rate;
+    r->offset=offset;
+}
+
+static inline bool repeat_step(repeat_t *r,uint8_t hz,bool vary,bool held,int64_t now,int64_t fresh) {
     if (!hz || !held) {
         if (r->rate) *r=(repeat_t){0};
         return false;
     }
-    if (r->rate!=hz) {
-        uint32_t half=500000u/hz; // equal press and release time
-        *r=(repeat_t){.rate=hz,.half_us=half,.next=now+half};
+    if (r->rate!=hz || r->vary!=vary) {
+        *r=(repeat_t){.rate=hz,.vary=vary,.random=(uint32_t)now};
+        if (!r->random) r->random=1;
+        if (vary) repeat_interval(r);
+        else r->half_us=500000u/hz;
+        r->next=now+r->half_us;
     } else if (now>=r->next && (!r->up || fresh>r->released_at)) {
         r->up=!r->up;
         if (r->up) r->released_at=now;
+        else if (vary) repeat_interval(r);
         // Anchor to the scheduled edge, but never replay missed taps.
         r->next+=r->half_us;
-        if (r->next<=now) r->next=now+r->half_us;
+        if (r->next<=now || (vary && r->next-now<45000)) r->next=now+r->half_us;
     }
     return r->up;
 }
@@ -148,11 +168,11 @@ typedef struct {
     bool held;
 } fire_t;
 
-static inline bool fire_step(fire_t *f,uint8_t hz,unsigned mode,bool held,bool ps,int64_t now,int64_t fresh) {
+static inline bool fire_step(fire_t *f,uint8_t hz,bool vary,unsigned mode,bool held,bool ps,int64_t now,int64_t fresh) {
     if (!mode || !hz) {
         f->held=held;
         f->remaining=0;
-        bool up=repeat_step(&f->repeat,hz,held,now,fresh);
+        bool up=repeat_step(&f->repeat,hz,vary,held,now,fresh);
         return held && !up;
     }
     if (ps) f->remaining=0;
@@ -163,7 +183,7 @@ static inline bool fire_step(fire_t *f,uint8_t hz,unsigned mode,bool held,bool p
         return false;
     }
     bool was_up=f->repeat.up;
-    bool up=repeat_step(&f->repeat,hz,true,now,fresh);
+    bool up=repeat_step(&f->repeat,hz,vary,true,now,fresh);
     if (!was_up && up && !--f->remaining) f->repeat=(repeat_t){0};
     return !up;
 }

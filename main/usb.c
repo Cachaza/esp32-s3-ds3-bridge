@@ -154,7 +154,7 @@ uint16_t tud_hid_get_report_cb(uint8_t itf,uint8_t id,hid_report_type_t type,uin
         if (id==0xd9 && size>=32) {
             settings_read(buf);
             buf[1]=buf[29];
-            buf[2]=1; // GET only: bit 0 advertises the D3 R2 selector
+            buf[2]=3; // GET only: bit 0 selects R2, bit 1 allows variable timing
             memset(buf+3,0,29);
             return 32;
         }

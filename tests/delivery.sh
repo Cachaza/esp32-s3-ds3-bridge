@@ -80,10 +80,10 @@ int main(void){
     now.turbo=8; now.options=0x96;
     profile_t restored=settings_current();
     assert(profile_writes==1 && !memcmp(&restored,&now,sizeof(now)));
-    d3[30]=TURBO_R2|8;
+    d3[30]=TURBO_R2|TURBO_VARY|8;
     settings_set(d3,32);
     settings_commit();settings_load();
-    now.turbo=TURBO_R2|8;
+    now.turbo=TURBO_R2|TURBO_VARY|8;
     restored=settings_current();
     assert(profile_writes==2 && !memcmp(&restored,&now,sizeof(now)));
     puts("PASS R2 selection survives disconnect");

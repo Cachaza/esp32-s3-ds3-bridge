@@ -215,7 +215,11 @@ distinguish. The USB host tools sample at 8–20 ms to observe the roughly
 
 ## Turbo
 
-The receiver can repeat a physical button before mapping. D3 byte 30 bits 0–6 select the rate and D4 byte 31 bit 0 advertises support. Zero preserves legacy behavior. The 1–10 taps/s options are trial rates with equal press and release times. Even the shortest phase (50 ms) spans two measured 22.5 ms DS3 periods. The existing USB loop checks deadlines on its 1 ms retry tick. A new press after a generated release needs fresh complete input. No new wireless samples are generated.
+The receiver can repeat a physical button before mapping. D3 byte 30 bits 0–5 select the rate and D4 byte 31 bit 0 advertises support. Zero preserves legacy behavior. The 1–10 taps/s options are trial rates with equal press and release times. The shortest fixed phase (50 ms) spans two measured 22.5 ms DS3 periods. The existing USB loop checks deadlines on its 1 ms retry tick. A new press after a generated release needs fresh complete input. No new wireless samples are generated.
+
+In v0.2.6, D9 byte 2 bit 1 advertises optional timing variation. Set D3 byte 30 bit 6 with a nonzero rate to use it. The first press is immediate. Each later press gets a pseudorandom offset of up to 4% from the fixed schedule. Adjacent offsets can differ by up to 8% of the period. Splitting each resulting interval evenly keeps each phase at least 46 ms at 10 Hz, enough for two observed 22.5 ms reports and one 1 ms retry tick. A stall that would leave less than 45 ms in the next phase restarts the deadline from the current time. This can lower the average during stalls.
+
+In a host simulation of 1,000 intervals per rate with 1 ms service ticks and 22.5 ms input reports, gaps at 8 Hz ranged from 116 to 134 ms and averaged 125.005 ms. At 5 Hz they ranged from 185 to 215 ms and averaged 200.008 ms. These measurements cover the scheduler. USB delivery and game input sampling can change the observed timing.
 
 With a nonzero rate, holding PS and pressing the selected button toggles a session flag on a complete report. Early fragments suppress the shortcut without toggling. The button remains suppressed until released, including when PS comes up first.
 
