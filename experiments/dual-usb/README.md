@@ -99,3 +99,36 @@ A pass would cover this Mac and macOS version only. It would not cover Windows, 
 The limits come from the pinned TinyUSB driver and esp_tinyusb configuration, and `tests/run.sh` checks the endpoint and FIFO figures. The FIFO figures include the driver's DMA reserve, which slave mode does not need.
 
 Four pads fit on paper and use every IN endpoint. That leaves none for a serial or debug interface next to them, and a fifth pad with its own interface is impossible. Polling all eight endpoints every millisecond needs eight 64-byte transfers per frame. Full-speed USB allows up to 19, so bandwidth is not the first limit. This firmware does not offer a four-pad mode.
+
+## Simulate two or four pads on a spare S3
+
+The optional UART build runs a Bluetooth Basic Rate packet test entirely in RAM. The programming port is enough for this test. For the separate USB gamepad test, connect the board's native data port as well. This build keeps its console on UART0.
+
+Run `python tools/prepare.py` from the receiver root first. From this experiment directory, in an activated ESP-IDF environment, build with a separate configuration so the existing USB console build stays unchanged.
+
+```sh
+bash tests/loopback.sh
+idf.py -B build-uart -DSDKCONFIG="$PWD/build-uart/sdkconfig" \
+  -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.uart" \
+  -DDS3_PAD_BENCH=ON -DPROJECT_VER=v0.4.0-bench build
+```
+
+The app is `build-uart/dual_usb_test.bin`. Confirm the board's identity and partition table and verify a backup before replacing its app. Set `DS3_PORT` to that board's programming port. After installation, run the following commands.
+
+```sh
+python tools/send.py --uart "$DS3_PORT" status
+python tools/send.py --uart "$DS3_PORT" bench
+```
+
+The firmware starts idle. The `bench` command never mounts gamepads or transmits. The simulator generates full 27-byte DH1 fragments with distinct link addresses and changing inputs, modulates them at 16 samples per symbol, then feeds the packed samples to the S3 decoder. It verifies fragment order, CRC, reassembly, stick and button mapping, player identity and each DS4 counter. Each pad sends 1,024 reports, matching the size of the original single-pad capture. The two USB interfaces still use their own separate, deterministic pattern.
+
+### Measured on an ESP32-S3 at 240 MHz with PSRAM disabled
+
+| Simulated pads | Complete reports | DH1 packets | Mean processing per packet | Largest observed |
+| --- | ---: | ---: | ---: | ---: |
+| 2 | 2,048 | 4,096 | 27,352 cycles (114.0 µs) | 65,422 cycles (272.6 µs) |
+| 4 | 4,096 | 8,192 | 27,327 cycles (113.9 µs) | 33,294 cycles (138.7 µs) |
+
+Both runs passed twice on the spare board. The simulator used 2,256 bytes per player for its host, test data, output and counters. The test image reported a minimum of 350,700 bytes free in internal byte-addressable memory. The SDR radio buffers are absent here.
+
+The clock covers scheduling, decoding an already captured packet, HID reassembly, mapping, DS4 encoding on the second fragment and scheduler feedback. Signal generation is outside the measurement. The test starts with open channels, ideal samples and a busy queue. It skips radio switching, real slot deadlines, retransmissions and USB delivery. These numbers measure processing cost only. A complete multi-controller receiver still needs live RF and USB tests.

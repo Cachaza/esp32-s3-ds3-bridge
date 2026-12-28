@@ -1,0 +1,5 @@
+# Development boards with a USB-UART bridge on UART0. The independent
+# native USB port is optional for B, required for the HID tests.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192

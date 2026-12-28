@@ -213,6 +213,9 @@ static void status(void) {
     printf("\n");
 }
 
+#ifdef DS3_PAD_BENCH
+bool run_loopback(void);
+#endif
 void app_main(void) {
     esp_reset_reason_t reason=esp_reset_reason();
     if (reason==ESP_RST_PANIC || reason==ESP_RST_INT_WDT || reason==ESP_RST_TASK_WDT || reason==ESP_RST_WDT) {
@@ -229,6 +232,9 @@ void app_main(void) {
         int c=getchar();
         if (c==EOF) clearerr(stdin);
         if (c=='S') status();
+#ifdef DS3_PAD_BENCH
+        if (c=='B') printf("BENCH %s\n",run_loopback() ? "PASS" : "FAIL");
+#endif
         if (c=='1' || c=='2' || c=='R') {
             printf("DUAL starting pads=%d trigger=%s\n",c=='1' ? 1 : 2,c=='R' ? "timer" : "boot");
             vTaskDelay(pdMS_TO_TICKS(100)); // let the reply leave the FIFO
