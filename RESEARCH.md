@@ -490,4 +490,23 @@ measurement. A new USB transfer cannot create a new physical measurement.
 
 [Studio’s protocol guide](https://github.com/Cachaza/s3-studio/blob/develop/v0.3.0/docs/protocol.md) specifies the versioned feature reports. The bank holds three profiles, one for each of the original Studio presets or any other local profile. It occupies 212 bytes before NVS overhead. Slot changes are in RAM during play. Disconnect commits the entire bank, including the selected slot. Empty slots are skipped.
 
+D9 GET byte 2 bit 3 advertises the profile manager, so the full mask is 15. Feature DC has a 60-byte payload. Multibyte fields are little-endian.
+
+* GET DC has the same ten-byte header as DA, including the revision. Three 16-byte UTF-8 labels follow at bytes 10, 26 and 42, NUL-padded unless all 16 bytes are used. Bytes 58 and 59 are zero.
+* SET DC byte 0 is 1, byte 1 the operation, byte 2 the zero-based source, byte 3 the destination, bytes 4 and 5 zero, and bytes 6 to 9 the observed revision. Bytes 10 to 25 hold the label for a rename. Every unused byte must be zero.
+
+| Operation | Effect |
+| --- | --- |
+| 1 rename | Label an occupied slot. An empty label removes the name |
+| 2 swap | Exchange two different slots, either of which may be empty. The active settings stay active at their new position |
+| 3 duplicate | Copy an occupied slot and its label to an empty one. The active slot does not change |
+| 4 clear | Empty an occupied slot unless it is the last. Clearing the active slot selects the first occupied one |
+| 5 activate | Select an occupied slot |
+
+An accepted request adds one to the revision and discards any staged DA write. A rejected one changes nothing. USB gives no error for a rejection, so read DC back to check the result. Like any settings change, an accepted request releases toggles and resets the session's Turbo rate and pause state.
+
+A DA write can name its slot with byte 42 set to 1, the label in bytes 43 to 58 and byte 59 zero. DB is unchanged. A DA/DB or D3 write without a label clears the name of the slot it overwrites. GET DA never returns labels.
+
+Labels are saved on disconnect in a separate 258-byte `labels1` record next to `slots1`, whose layout is unchanged. The record also holds a copy of each slot's settings. On load a label is used only if that copy matches the slot, so a name is dropped if older firmware changed the settings under it. Older firmware ignores the record. A missing or damaged record loses names only.
+
 The controller path applies calibration before stabilization and stick curves. It uses unmodified trigger pressure for stage and reset decisions. Toggles operate on physical button edges before remapping. Shift selects the destination map. Full-press actions add game outputs independently of that map. The monitor keeps both the untouched physical report and final output. Optional notifications use an estimated 100 ms pulse, one existing rumble refresh interval. Pulse feel, calibration tolerances, HID writes and shortcut timing still need hardware validation.

@@ -22,6 +22,10 @@ I play on **macOS**. The receiver also targets **Windows and Linux** through the
 
 You’ll need to build the experimental firmware from source. Studio installs the PS3 receiver only. The Classic experiment lacks standard Bluetooth pairing, authentication and encryption, so some controllers may never connect. [Tell me what happens on yours](https://github.com/Cachaza/esp32-s3-ds3-bridge/issues/new), even if you only get as far as pairing.
 
+### Can two people play?
+
+Each ESP32-S3 handles one wireless DualShock 3 and presents one gamepad over USB. For two players, the experimental setup uses two receivers, each paired separately. The v0.3 Studio build lets you select the receiver to edit under **Profile manager → Find receivers**. Simultaneous play with two physical receivers still needs testing. A Wii Remote needs a separate controller implementation.
+
 ## Get connected
 
 You need a DualShock 3, an ESP32-S3 with a native USB data port and a USB data cable for each. Download [S3 Studio](https://github.com/Cachaza/s3-studio/releases/latest) for macOS, Windows or Linux. The new USB installer is in beta. You can also [build from source](docs/setup.md).
@@ -45,6 +49,10 @@ I tested one DualShock 3 on an Apple Silicon Mac running macOS 26.6. [Apple’s 
 Native Windows and Linux USB testing is still open. [Here’s how to try it](docs/setup.md#diagnostics).
 
 ## Make it feel right
+
+[![S3 Studio comparing physical controls and game input](docs/studio-monitor.png)](docs/studio-monitor.png)
+
+*Studio v0.3 preview with simulated input. Save up to three profiles on one receiver and switch between them with **PS + D-pad Left or Right**. [See the manager, Mac overlay and firmware channels](https://github.com/Cachaza/s3-studio/tree/develop/v0.3.0#see-what-the-game-gets).*
 
 Start with the standard controls. If a stick drifts, use the [Studio monitor](https://github.com/Cachaza/s3-studio) to compare the physical stick with what the game receives. You can also remap buttons, tune trigger travel, adjust rumble or choose R1 or R2 for optional Turbo. [See the profile guide](https://github.com/Cachaza/s3-studio/blob/main/docs/profiles.md).
 

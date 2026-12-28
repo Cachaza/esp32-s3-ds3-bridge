@@ -5,6 +5,7 @@ mkdir -p .local
 python3 tests/check_latency.py
 bash tests/dispatch.sh
 bash tests/delivery.sh
+bash tests/usb.sh
 cc -std=c11 -O1 -Wall -Werror -Ilink tests/binding.c -o .local/binding-test
 .local/binding-test
 bash tests/endpoint.sh

@@ -64,7 +64,7 @@ gh release create "$tag" --verify-tag --draft --generate-notes build-releases/"$
 
 Review the draft and publish it as a regular release. You can also attach those files through the GitHub website. The script exports a clean copy of HEAD and runs the host tests. Publish only its five files. Never upload manual builds, bindings or flash backups.
 
-Studio looks at the most recent page of public releases and picks the highest compatible numeric tag, starting at v0.2.0. It expects `bootloader.bin`, `partition-table.bin` and `ds3bridge-studio-v1.bin` with GitHub SHA-256 digests. The tag must match the ESP-IDF app version. A tag alone, a draft, a prerelease or a controller-lab build will not update Studio. Keep published files unchanged so interrupted installations can resume. A new flash layout or binding format needs a new installer contract and matching Studio support.
+The development version of Studio checks the latest 100 public releases. Stable offers compatible numeric tags from v0.2.0. Beta lists GitHub prereleases and tags ending in `-alpha.N`, `-beta.N` or `-rc.N`. The user chooses when to install. It expects `bootloader.bin`, `partition-table.bin` and `ds3bridge-studio-v1.bin` with GitHub SHA-256 digests. The tag must match the ESP-IDF app version. A tag alone, a draft or a controller-lab build does not qualify. Keep published files unchanged so interrupted installations can resume. A new flash layout or binding format needs a new installer contract and matching Studio support.
 
 ### Binding and recovery
 
