@@ -12,7 +12,8 @@ static unsigned role_mhz(const struct bt_fhs *net, uint32_t c) {
 
 // The ID is still on the old clock. Acquire the first new-clock header
 // independently, in one pass, while the rest of the slot is arriving.
-struct role_window { uint32_t lap; int start; };
+struct role_window { uint32_t lap; int start; struct work *resume; };
+static void role_reply(void *arg) { reply_work(((struct role_window *)arg)->resume); }
 static size_t role_feed(void *arg, const uint32_t *words, size_t from, size_t count) {
     struct role_window *w=arg;
     if (!from) {
@@ -22,16 +23,21 @@ static size_t role_feed(void *arg, const uint32_t *words, size_t from, size_t co
         bt_rx_scan_fast(words,128*SPS,w->lap,&d);
         w->start=LEAD_SAMPLES;
         if (d.found && d.errors<=5) {
-            COUNT(ROLE_POLL_SYNC);
+            if (!w->resume) COUNT(ROLE_POLL_SYNC);
             // The sync follows the four-symbol preamble. packet_head
             // centers its search half a symbol before LEAD_SAMPLES.
             int shift=d.sample-4*SPS-2*LEAD_SAMPLES+SPS/2;
-            SET(ROLE_POLL_SHIFT,shift);
+            if (!w->resume) SET(ROLE_POLL_SHIFT,shift);
             if (shift>=-LEAD_SAMPLES && shift<=LEAD_SAMPLES && !(shift&3))
                 w->start+=shift;
         }
         size_t need=packet_feed(&packet,words+w->start,0,count-w->start);
         packet.shift+=w->start-LEAD_SAMPLES;
+        if (w->resume && packet.found) {
+            COUNT(ROLE_RELOCKS);
+            unsigned slots=packet_slots(packet.h.type);
+            if (slots>1) render_reply(w->resume,slots);
+        }
         return need ? need+w->start : 0;
     }
     size_t need=packet_feed(&packet,words,from-w->start,count);

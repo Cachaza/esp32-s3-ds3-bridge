@@ -33,7 +33,7 @@
  /* Both roles are one loop over frames of the peer's slot and ours after it. Render our packet while listening, then
   * send it only if the received header confirms the predicted acknowledgement and any payload has a valid CRC.
   * The peripheral follows the central's slots, and stays silent if the prediction failed. The central keeps its own and
-@@ -251,6 +261,21 @@
+@@ -251,6 +261,23 @@
  {
  	static struct bt_host host;
  	static uint8_t cac[68], gains[79];
@@ -51,11 +51,13 @@
 +	SET(ROLE_LATE,0);
 +	SET(ROLE_FULL,0);
 +	SET(ROLE_INPUTS,0);
++	SET(ROLE_SEARCHES,0);
++	SET(ROLE_RELOCKS,0);
 +restart_link:;
  	const struct bt_fhs *const fhs = s->fhs;
  	const uint32_t central = ((fhs->uap & 15u) << 24) | fhs->lap, first = s->first;
  	struct work work = { .l = l, .h = &host, .fhs = fhs, .master = s->master, .central = central,
-@@ -264,13 +289,15 @@
+@@ -264,13 +291,15 @@
  
  	memcpy(work.peer, s->peer, sizeof(work.peer));
  	bt_id_packet(fhs->lap, cac);
@@ -73,7 +75,7 @@
  		const uint8_t pdu = LMP_HOST_CONNECTION << 1;
  		bt_host_queue(&host, 3, &pdu, 1);
  	}
-@@ -278,6 +305,26 @@
+@@ -278,6 +307,26 @@
  	for (uint64_t k = 0; k - last < IDLE_FRAMES; k++) {
  		const uint32_t c = (first + k*4) & 0xfffffff;
  		uint64_t at = epoch + k*FRAME;
@@ -100,7 +102,7 @@
  		const bool deaf = work.deaf;
  		if (!heard && k > START_FRAMES) return 1;
  		work.deaf = s->master; /* until we send */
-@@ -285,8 +332,18 @@
+@@ -285,8 +334,18 @@
  			yielded = k;
  			if (!SLEEPS) vTaskDelay(1);
  		}
@@ -120,7 +122,7 @@
  		radio_gain(gains[ch]);
  		if ((rc = radio_tune(2402 + ch)) != 0) break;
  
-@@ -305,7 +362,6 @@
+@@ -305,11 +364,13 @@
  		uint64_t t0;
  		if (radio_now() > at - 8*US) { work.sent = 0; l->stats.late_slots++; continue; }
  		const uint32_t *words;
@@ -128,7 +130,31 @@
  		if (deaf) {
  			work.sent = 0;
  			work.deaf = true;
-@@ -361,6 +417,7 @@
+-			if (host.count || k - busy < BUSY_FRAMES || k % POLL_FRAMES == 0) {
++			// Keep an open DS3 on the two-player rotation even after
++			// an input gap. Setup and disconnected links keep SPP pacing.
++			unsigned interval=s==&promoted && host.open ? 2 : POLL_FRAMES;
++			if (host.count || k - busy < BUSY_FRAMES || k % interval == 0) {
+ 				reply_work(&work);
+ 				if ((rc = work.rc) != 0) break;
+ 				packet.h = (struct bt_header){ .type = BT_TYPE_NULL };
+@@ -343,7 +404,14 @@
+ 			work.deaf = false;
+ 			packet_begin(&packet, cac, fhs->lt_addr, fhs->uap, (c >> 1) & 63);
+ #if CONFIG_CLASSIC_SPP_MULTI_SLOT
+-			rc = radio_stream(false, HEAD_SAMPLES, at + skew - 8*US, &t0, reply_work, stream_work, &work);
++			// A lost header can leave the reply outside the fine timing loop.
++			// Reacquire on the next poll without moving the central clock.
++			if (s==&promoted && k-last>1) {
++				struct role_window window={.lap=fhs->lap,.resume=&work};
++				COUNT(ROLE_SEARCHES);
++				rc=radio_stream(false,HEAD_SAMPLES+2*LEAD_SAMPLES,
++					at+skew-2*LEAD_SAMPLES*RADIO_SAMPLE,&t0,role_reply,role_feed,&window);
++			} else rc = radio_stream(false, HEAD_SAMPLES, at + skew - 8*US, &t0, reply_work, stream_work, &work);
+ #else
+ 			rc = radio_capture(PACKET_SAMPLES, at + skew - 8*US, &words, &t0, reply_work, &work);
+ #endif
+@@ -361,6 +429,7 @@
  #endif
  			if (l->rx_gain < 0) gains[ch] = adapt(gains[ch], packet.amp, packet.synced);
  			l->stats.rx_gain = gains[ch];
@@ -136,7 +162,7 @@
  			if (!packet.found) {
  				l->stats.missed_slots++;
  				if (!s->master) continue;
-@@ -424,6 +481,8 @@
+@@ -424,6 +493,8 @@
  			render_reply(&work, slots);
  			if ((rc = work.rc) != 0) break;
  		}
@@ -145,7 +171,7 @@
  		const struct bt_header resp = work.resp;
  		const size_t pending = host.count;
  		const bool detached = size && llid == 3 && data[0] >> 1 == LMP_DETACH;
-@@ -703,6 +762,7 @@
+@@ -703,6 +774,7 @@
  		.lap = (mac[3] << 16) | (mac[4] << 8) | mac[5],
  		.sr = 1, .class_of_device = l->class_of_device,
  	};

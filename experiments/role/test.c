@@ -60,7 +60,7 @@ static void negotiation(void) {
 
 // Fake one bound peer on a deterministic clock. Radio input is modulated
 // baseband samples, output is decoded from the driver's actual staged bits.
-enum scenario { OK, REFUSE, UNSUPPORTED, NO_ID, NO_ACK, DROP_FIRST, NO_REPLY, DELAYED, PENDING, OFFSET, STEP, MEASURED };
+enum scenario { OK, REFUSE, UNSUPPORTED, NO_ID, NO_ACK, DROP_FIRST, NO_REPLY, DELAYED, PENDING, OFFSET, STEP, MEASURED, RESYNC, GAP };
 static enum scenario mode;
 static int skew_samples;
 static bool name_reply;
@@ -89,9 +89,10 @@ static void changed(bool open,const uint8_t peer[6]) { (void)open; (void)peer; }
 static void ready(void) {}
 static uint32_t instant;
 static int last_tx;
+static unsigned wait_start,max_gap;
 static unsigned sent,confirmed;
 uint64_t radio_now(void) { return now; }
-void radio_sleep_until(uint32_t t) { (void)t; }
+void radio_sleep_until(uint32_t t) { if (t>now) now=t; }
 void radio_gain(int g) { assert(g>=0 && g<=RADIO_GAIN_MAX); }
 int radio_tune(unsigned mhz) { rx_mhz=mhz; return 0; }
 int radio_stage_long(const uint8_t *head,const uint8_t *raw,size_t n,unsigned mhz) {
@@ -122,6 +123,8 @@ int radio_send(uint64_t t,unsigned next) {
     unsigned s=slot(t);
     if (new_net()) assert(t==origin()+s*SLOT);
     assert(t>=now+RADIO_LEAD_US*US && (int)s>last_tx);
+    if (mode==GAP && wait_start && !GET(ROLE_INPUTS) && s-(unsigned)last_tx>max_gap)
+        max_gap=s-last_tx;
     last_tx=s;
     assert(s<400);
     rx_mhz=next;
@@ -180,7 +183,8 @@ int radio_send(uint64_t t,unsigned next) {
     if (GET(ROLE_INPUTS)) complete=true;
     return complete ? -ECANCELED : 0;
 }
-static uint32_t samples[PACKET_SAMPLES] __attribute__((aligned(16)));
+enum { STREAM_SAMPLES=PACKET_SAMPLES+2*LEAD_SAMPLES };
+static uint32_t samples[STREAM_SAMPLES] __attribute__((aligned(16)));
 static void synthesize(uint64_t at) {
     unsigned s=slot(at);
     uint8_t bits[400];
@@ -200,12 +204,15 @@ static void synthesize(uint64_t at) {
         uint8_t seq=1;
         uint8_t kind=net==&old ? BT_TYPE_POLL : BT_TYPE_NULL, llid=3;
         if (net==&local && setup && hid_acked<sizeof inbound/sizeof *inbound) {
-            kind=inbound[hid_acked].kind;
-            llid=inbound[hid_acked].llid;
-            len=inbound[hid_acked].len;
-            p=inbound[hid_acked].p;
-            seq=1^(hid_acked&1);
-            hid_sent=hid_acked+1;
+            if (mode==GAP && hid_acked==7 && !wait_start) wait_start=s;
+            if (mode!=GAP || !wait_start || s-wait_start>=2*(BUSY_FRAMES+2*POLL_FRAMES)) {
+                kind=inbound[hid_acked].kind;
+                llid=inbound[hid_acked].llid;
+                len=inbound[hid_acked].len;
+                p=inbound[hid_acked].p;
+                seq=1^(hid_acked&1);
+                hid_sent=hid_acked+1;
+            }
         } else if (mode==DELAYED && !confirmed) {
             p=host_request; len=1; sent=1;
         } else if (mode==DELAYED && confirmed==1) {
@@ -232,14 +239,17 @@ static void synthesize(uint64_t at) {
     int delay=skew_samples;
     if (mode==STEP && !GET(ROLE_ID)) delay=0;
     if (mode==MEASURED) delay=GET(ROLE_ID) ? 32 : -4;
+    // Replay the observed +36 sample step after setup, on the first
+    // input instead of the handoff. The peer holds it until acknowledged.
+    if (mode==RESYNC && hid_sent>=8) delay=36;
     int shift=(s&1) ? delay-(int)(at+8*US-(origin()+s*SLOT))/RADIO_SAMPLE : 0;
-    assert(LEAD_SAMPLES-8+shift>=0 && LEAD_SAMPLES-8+shift+n*SPS<=PACKET_SAMPLES);
+    assert(LEAD_SAMPLES-8+shift>=0 && LEAD_SAMPLES-8+shift+(int)n*SPS<=STREAM_SAMPLES);
     for (size_t j=0;j<n*SPS;j++)
         samples[LEAD_SAMPLES-8+shift+j]=((lrintf(i[j]*150)&1023)<<10)|(lrintf(q[j]*150)&1023);
 }
 int radio_capture(size_t count,uint64_t at,const uint32_t **words,uint64_t *t0,
                   void (*work)(void *),void *arg) {
-    assert(count<=PACKET_SAMPLES && at>=now);
+    assert(count<=STREAM_SAMPLES && at>=now);
     *t0=at;
     now=at;
     if (work) work(arg);
@@ -251,9 +261,9 @@ int radio_capture(size_t count,uint64_t at,const uint32_t **words,uint64_t *t0,
 int radio_stream(bool keep,size_t first,uint64_t at,uint64_t *t0,void (*work)(void *),
                  radio_stream_fn_t fn,void *arg) {
     const uint32_t *words;
-    radio_capture(PACKET_SAMPLES,at,&words,t0,work,arg);
+    radio_capture(STREAM_SAMPLES,at,&words,t0,work,arg);
     size_t need=fn(arg,words,0,first);
-    if (need>first) fn(arg,words+first,first,PACKET_SAMPLES-first);
+    if (need>first) fn(arg,words+first,first,STREAM_SAMPLES-first);
     // Force a clean final-frame arrival for the two deadline tests. The
     // ordinary cases exercise the real confidence and retransmit policy.
     if ((mode==PENDING || mode==DELAYED) && trial.due==clk(slot(at)+2)) packet.weak=0;
@@ -282,6 +292,7 @@ static void run(enum scenario which) {
         assert(GET(ROLE_POLL_SYNC)==1 && GET(ROLE_POLL_RX)==1);
         assert(abs((int32_t)GET(ROLE_POLL_SHIFT)-skew_samples)<=SPS/4);
     }
+    if (mode==RESYNC) assert(GET(ROLE_SEARCHES)==1 && GET(ROLE_RELOCKS)==1);
     if (mode==MEASURED) {
         // Physical capture, -4 samples on ID and another +36 on POLL.
         assert((int32_t)GET(ROLE_ID_SHIFT)==-4 && GET(ROLE_POLLS)==1);
@@ -308,6 +319,10 @@ int main(void) {
     run(DELAYED);
     run(PENDING);
     run(MEASURED);
+    run(RESYNC);
+    run(GAP);
+    printf("Longest gap after idle: %u slots\n",max_gap);
+    assert(max_gap<=4);
     for (skew_samples=-16;skew_samples<=16;skew_samples+=4) run(OFFSET);
     for (skew_samples=-4*SPS;skew_samples<=4*SPS;skew_samples+=4) run(STEP);
     puts("PASS BR handoff, nonzero slot offset, fixed skew at +/-1 us, timing steps at +/-4 us, wrap, late features, queue preservation, fallback and HID input");

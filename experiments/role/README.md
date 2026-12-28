@@ -55,10 +55,14 @@ Open the receiver's native serial console, confirm the `ROLE idle` banner, send 
 | `late`, `full` | Handoff transmissions that missed their lead time and queue capacity failures. A stale queued switch can abort the trial to avoid retransmitting an expired instant. |
 | `central_inputs` | Complete inputs accepted while the S3 owns the link. Look for an increasing count, with `state=5` and `ack=1` on the same connection. |
 
-The last five values of each lab `STAT` line describe the latest handoff. They give the ID timing correction, completed POLL captures, peak amplitude at the header, number of matching sync words and last timing correction relative to ID. Read the two corrections as signed 32-bit sample counts at 16 samples/µs. A strong signal alone cannot identify the sender.
+The five values after `central_inputs` in each lab `STAT` line describe the latest handoff. They give the ID timing correction, completed POLL captures, peak amplitude at the header, number of matching sync words and last timing correction relative to ID. Read the two corrections as signed 32-bit sample counts at 16 samples/µs. A strong signal alone cannot identify the sender. Current builds append two more counts, searches and successful header reacquisitions after a gap.
+
+The first live capture predates the recovery change. In the simulator, moving the observed 36-sample step to the first report after setup left the narrow tracking loop unable to receive the report. The lab now searches for the sync word again after a missed answer, keeping the transmit clock fixed. The same test recovers on its first search. This experiment does not establish how often timing slips during actual play.
+
+After 40 quiet frames the original central loop could wait eight frames between polls. The lab now polls an open controller at least every second frame after that idle threshold, matching a two-player rotation. A simulated 70 ms gap reduced the longest interval between scheduled polls from 10 to 2.5 ms. This increases idle radio activity. The physical DS3 needs another capture to measure any effect on throughput.
 
 An LED or ordinary input alone can mean fallback. If `late` rises, measure staging against the 112 µs radio lead before changing retry policy. A feature rejection would constrain this DS3 and this procedure. It would leave other approaches open.
 
 ## Beyond one link
 
-The [poll scheduler](../scheduler/README.md) and [USB test](../dual-usb/README.md) are separate experiments. The driver still accepts one binding and runs one live host. A two-pad build needs a second admission window while polling the first player, independent link addresses, sequence numbers, queues, timing, outputs and disconnect handling. The normal driver permits multi-slot traffic. A scheduler with one frame per player must limit both directions to single-slot packets first.
+The [two-board experiment](../air/README.md) runs the scheduler with up to four preassigned link addresses, separate queues, sequence numbers and HID state. It restricts both directions to single-slot packets. The remaining work is to acquire a second physical controller while polling the first, align both to one running clock, and connect the live links to the [USB interfaces](../dual-usb/README.md).

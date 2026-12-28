@@ -1,6 +1,6 @@
 # Polling two or four pads from one radio
 
-An offline experiment. `scheduler.h` and `scheduler.c` decide which DS3 link a piconet central polls in each 1.25 ms frame. Nothing here is built into the firmware, and no multi-pad link has been run on a board.
+The replay here runs offline. `scheduler.h` and `scheduler.c` decide which DS3 link a piconet central polls in each 1.25 ms frame. The [two-board radio bench](../air/README.md) uses this scheduler with two or four emulated players. The shipping receiver still supports one physical pad.
 
 ```sh
 bash experiments/scheduler/run.sh
@@ -73,7 +73,7 @@ Assumed:
 * **USB delay per report stays as recorded**, with no contention between pads.
 * Each pad replays the same recording from a different quarter, at every 125 µs clock phase of the rotation. Four real pads may differ.
 
-## Before this can run
+## Before physical multiplayer
 
 1. **Role switch.** The DS3 pages the receiver and becomes central. The [role-switch lab](../role/README.md) took over one physical DS3 link. The S3 received about 20 complete reports/s. Measure individual packet and report times in that mode before using the replay to predict multiplayer performance.
 2. **State per link.** The driver has one static host, sequence state and gain table inside a loop for one link.
