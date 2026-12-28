@@ -7,7 +7,7 @@
 // are D-pad U/R/D/L. Destination 16 disables a button. PS is reserved.
 typedef struct {
     uint8_t version, dead[2], anti[2], curve[2], hair[2];
-    uint8_t aim, gain, invert, strong, weak, map[16], reserved[2];
+    uint8_t aim, gain, invert, strong, weak, map[16], r1_hz, reserved;
 } profile_t;
 _Static_assert(sizeof(profile_t)==32, "Studio wire format must be 32 bytes");
 #define DEFAULT_PROFILE ((profile_t){.version=1,.gain=100,.strong=100,.weak=1, \
@@ -15,11 +15,41 @@ _Static_assert(sizeof(profile_t)==32, "Studio wire format must be 32 bytes");
 
 static inline bool valid_profile(const profile_t *p) {
     if (p->version!=1 || p->aim>2 || p->gain>200 || p->invert>1 || p->strong>100 ||
-        p->weak>1 || p->reserved[0] || p->reserved[1]) return false;
+        p->weak>1 || p->reserved ||
+        (p->r1_hz && p->r1_hz!=5 && p->r1_hz!=8 && p->r1_hz!=10)) return false;
     for (int i=0;i<2;i++)
         if (p->dead[i]>=100 || p->anti[i]>100 || p->curve[i]>2 || p->hair[i]>100) return false;
     for (int i=0;i<16;i++) if (p->map[i]>16) return false;
     return true;
+}
+
+// Gate the physical source before remapping. The first press goes through
+// immediately. Later presses need a complete sample since the last release.
+// At 10 taps/s each half-cycle still spans two measured 22.5 ms DS3 periods.
+enum { R1_MASK=1u<<5 };
+typedef struct {
+    int64_t next, released_at;
+    uint32_t half_us;
+    uint8_t rate;
+    bool up;
+} r1_repeat_t;
+
+static inline bool r1_step(r1_repeat_t *r,uint8_t hz,pad_t raw,int64_t now,int64_t fresh) {
+    if (!hz || !(raw.buttons&R1_MASK)) {
+        if (r->rate) *r=(r1_repeat_t){0};
+        return false;
+    }
+    if (r->rate!=hz) {
+        uint32_t half=500000u/hz; // equal press and release time
+        *r=(r1_repeat_t){.rate=hz,.half_us=half,.next=now+half};
+    } else if (now>=r->next && (!r->up || fresh>r->released_at)) {
+        r->up=!r->up;
+        if (r->up) r->released_at=now;
+        // Anchor to the scheduled edge, but never replay missed taps.
+        r->next+=r->half_us;
+        if (r->next<=now) r->next=now+r->half_us;
+    }
+    return r->up;
 }
 
 static inline uint8_t limit_axis(int v) { return v<0 ? 0 : v>255 ? 255 : v; }

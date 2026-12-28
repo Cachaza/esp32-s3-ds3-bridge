@@ -31,7 +31,7 @@ static int nvs_get_blob(int h,const char *key,void *p,size_t *n){
 static int nvs_get_u8(int h,const char *key,uint8_t *v){
     assert(!strcmp(key,"delivery"));*v=persisted;return persisted?0:ESP_ERR_NVS_NOT_FOUND;
 }
-static int nvs_set_blob(int h,const char *key,const void *p,size_t n){profile_writes++;return 0;}
+static int nvs_set_blob(int h,const char *key,const void *p,size_t n){assert(n==sizeof(stored));memcpy(&stored,p,n);profile_writes++;return 0;}
 static int nvs_set_u8(int h,const char *key,uint8_t v){
     assert(h==NVS_READWRITE && !strcmp(key,"delivery"));mode_writes++;persisted=v;return 0;
 }
@@ -63,6 +63,20 @@ int main(void){
     profile_t now=settings_current();
     assert(GET(COMPLETE_ONLY) && !memcmp(&now,&stored,32));
     assert(mode_writes==2 && !profile_writes && commits==2 && !settings_version());
+    assert(status[31]==1 && !now.r1_hz);
+    uint8_t d3[60]={0};
+    memcpy(d3,&now,sizeof(now));
+    d3[30]=9;
+    settings_set(d3,32);
+    assert(!settings_version());
+    d3[30]=8;
+    settings_set(d3,60);
+    assert(settings_version()==1 && settings_current().r1_hz==8);
+    settings_commit();settings_load();
+    now.r1_hz=8;
+    profile_t restored=settings_current();
+    assert(profile_writes==1 && !memcmp(&restored,&now,sizeof(now)));
+    puts("PASS R1 Turbo capability, validation and disconnect persistence");
     puts("PASS legacy settings, live mode switch, padded writes, disconnect persistence and profile isolation");
 }
 C

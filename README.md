@@ -24,6 +24,8 @@ BOOT pauses or resumes listening. Keep the paired build and backup files private
 
 With [S3 Studio](https://github.com/Cachaza/s3-studio), a light squeeze of R2 can fire a shot in one game and give you just a little throttle in another. Tune stick response, remap buttons and adjust rumble. Horizontal gyro aiming is optional.
 
+**R1 Turbo** lets you hold R1 to repeat its mapped button at 5, 8 or 10 taps per second. Release it to stop. Turbo is off by default, including on existing profiles. Use it only where the game allows repeated inputs. To try it, update both the receiver and [Studio](https://github.com/Cachaza/s3-studio/releases/latest) to v0.2.1 or later, then open **Buttons → R1 Turbo**.
+
 Apply a profile, close Studio and play. The S3 handles the controls and saves your settings when you turn the pad off.
 
 ## Compatibility
@@ -97,7 +99,7 @@ For a port, start with [`pad_t`](main/pad.h). It carries buttons, sticks and tri
 
 ## Hardware and radio notes
 
-The v0.2.0 app image is 280,320 bytes. The target is 2 MiB of flash with PSRAM disabled. I tested a 16 MiB board. A physical 2 MiB board remains untested.
+The v0.2.0 app image was 280,320 bytes. The target is 2 MiB of flash with PSRAM disabled. I tested a 16 MiB board. A physical 2 MiB board remains untested.
 
 This prototype uses Sony’s USB IDs (054c:09cc) for driver matching. It has no USB ID allocation or RF certification. The wireless link has no authentication or encryption and can answer a connection request before checking the controller address. [Technical limitations](RESEARCH.md#bench-limits)
 

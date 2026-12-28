@@ -2,7 +2,48 @@
 #include <stdio.h>
 #include <string.h>
 #include "profile.h"
+static void test_repeat(void) {
+    profile_t p=DEFAULT_PROFILE;
+    r1_repeat_t r={0};
+    pad_t held=NEUTRAL;
+    held.buttons=R1_MASK|1;
+    const int64_t start=INT64_C(4294967296)-10000;
+    assert(!r1_step(&r,0,held,start,start));
+    for (unsigned hz=1;hz<=255;hz++) {
+        p.r1_hz=hz;
+        bool allowed=hz==5 || hz==8 || hz==10;
+        assert(valid_profile(&p)==allowed);
+        if (!allowed) continue;
+        // Count actual edges on the 1 ms retry tick across uint32 wrap.
+        int presses=0, releases=0;
+        bool down=false;
+        for (int us=0;us<1000000;us+=1000) {
+            int64_t now=start+us;
+            bool next=!r1_step(&r,hz,held,now,start+us/22500*22500);
+            if (next!=down) { if(next) presses++; else releases++; }
+            down=next;
+        }
+        assert(presses==hz && releases==hz && !down);
+        assert(!r1_step(&r,hz,NEUTRAL,start+1000000,start+1000000));
+        assert(!r.rate);
+    }
+    // A held sample alone must never produce a second press after link loss.
+    assert(!r1_step(&r,10,held,0,0));
+    assert(r1_step(&r,10,held,50000,0));
+    assert(r1_step(&r,10,held,100000,0));
+    assert(!r1_step(&r,10,held,101000,101000));
+    assert(r1_step(&r,10,held,150000,150000));
+    assert(!r1_step(&r,0,held,151000,150000));
+    assert(!r.rate);
+    assert(!r1_step(&r,8,held,152000,152000));
+    assert(!r1_step(&r,8,NEUTRAL,153000,153000));
+    assert(!r1_step(&r,8,held,154000,154000));
+    assert(!r1_step(&r,8,held,216000,216000));
+    assert(r1_step(&r,8,held,217000,216000));
+    puts("PASS R1 Turbo rates, first press, release, re-press, disable, stale sample and timer wrap");
+}
 int main(void) {
+    test_repeat();
     profile_t p=DEFAULT_PROFILE;
     pad_t a=NEUTRAL;
     for (int i=0;i<256;i++) {

@@ -213,6 +213,12 @@ The 350 ms motor checks with two-second spacing make the effects easy to
 distinguish. The USB host tools sample at 8–20 ms to observe the roughly
 22 ms input cadence. These are polling intervals, not latency measurements.
 
+## R1 Turbo
+
+The receiver can repeat physical R1 before button mapping. D3 byte 30 selects the rate and D4 byte 31 bit 0 advertises support. Zero preserves legacy behavior. The 5, 8 and 10 taps/s options are trial rates with equal press and release times. Even the shortest phase (50 ms) spans two measured 22.5 ms DS3 periods. The existing USB loop checks deadlines on its 1 ms retry tick. A new press after a generated release needs fresh complete input. No new wireless samples are generated.
+
+Host tests drive the session loop and DS4 encoder with a held button, remapping to R2, release, re-press and signal loss. These tests establish simulated button timing only. For timing measurements of physical input, leave Turbo off.
+
 ## Gamepad presence and applied profiles
 
 On this receiver, toggling BOOT with the DS3 off left the native serial port available. The first USB gamepad observation after PS saw one successful HIDP output handshake and 18 accepted input reports. macOS detected the gamepad at the same polling timestamp. The firmware now requires success after queuing the LED command and another valid input in both automatic and timed wireless modes. The test did not optically timestamp LED 1. The controller sends no report identifier in the handshake. A delayed enable response is a possible ambiguity. Successful inputs and page scan are distinct states.

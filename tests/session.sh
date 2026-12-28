@@ -4,6 +4,7 @@ cat > "$d/session.c" <<'EOF'
 #include <stdio.h>
 #include <assert.h>
 #include "pad.h"
+#include "ds4.h"
 #include "controls.h"
 #include "motion.h"
 #include "idle.h"
@@ -18,7 +19,9 @@ typedef struct { int rx_packets,tx_packets,crc_errors,late_slots; } classic_spp_
 typedef unsigned TickType_t;
 static int64_t t=500;
 static int step,mounts,full,early_seen,neutral,stopped;
-static bool idle_run, rearmed;
+static bool idle_run, rearmed, turbo;
+static int taps;
+static bool down;
 // Measured 22.5 ms DS3 cadence. Check an input on the exact deadline,
 // then another half hour idle, crossing the 32-bit microsecond wrap.
 enum { PERIOD=22500, HALF_HOUR=1800000000/PERIOD };
@@ -26,7 +29,7 @@ static int classic_spp_start(classic_spp_config_t *c){return 0;}
 static bool classic_spp_is_connected(void){return true;}
 static void classic_spp_get_stats(classic_spp_stats_t *s){}
 static void classic_spp_stop(void){stopped++;}
-static int gpio_get_level(int pin){return idle_run || step!=9;}
+static int gpio_get_level(int pin){return turbo ? step!=401 : idle_run || step!=9;}
 static int command(bool l){return 0;}
 static int phy_get_tsens_value(void){return 40;}
 static int temperature_sensor_ll_load_calib_param(void){return 0;}
@@ -36,13 +39,28 @@ static unsigned xTaskGetTickCount(void){return t/1000;}
 static void vTaskDelay(int ticks){t+=ticks*1000;}
 #define pdMS_TO_TICKS(n) (n)
 uint32_t settings_version(void){return 0;}
-profile_t settings_current(void){return DEFAULT_PROFILE;}
+profile_t settings_current(void){
+    profile_t p=DEFAULT_PROFILE;
+    if(turbo){p.r1_hz=10; p.map[5]=7;} // physical R1 -> analog R2
+    return p;
+}
 void settings_commit(void){}
-static void usb_start(void){mounts++;assert(step==(idle_run?1:2));}
+static void usb_start(void){mounts++;assert(step==((idle_run||turbo)?1:2));}
 static void usb_stop(void){assert(stopped);}
 static int classic_spp_read(uint8_t *r,size_t n,int wait){
     if (!wait)return 0;
     step++;
+    if (turbo) {
+        assert(step<=401);
+        t+=1000;
+        // Send complete samples about every 22 ms, a physical release at
+        // 215 ms, then a short second hold followed by silence.
+        if (step!=216 && step!=236 && (step>199 || (step-1)%22)) return 0;
+        uint8_t sample[49]={1,[3]=step==216?64:72,[6]=128,128,128,128,[30]=5};
+        SET(LED_READY,1);
+        memcpy(r,sample,sizeof(sample));
+        return sizeof(sample);
+    }
     if (idle_run) {
         assert(step<=1+2*HALF_HOUR);
         t+=PERIOD;
@@ -70,11 +88,27 @@ static int classic_spp_read(uint8_t *r,size_t n,int wait){
     return 49;
 }
 void settings_sample(bool live,uint8_t bat,bool cal,pad_t raw,pad_t out,int16_t yaw,uint32_t count){
+    if(turbo){
+        assert(count==GET(MAPPED));
+        if (live) assert(raw.buttons==(step>=216 && step<236?1:1|R1_MASK));
+        else assert(!raw.buttons && !out.buttons);
+        return;
+    }
     if(idle_run){assert(live && raw.rx==127 && out.ry==123);return;}
     assert(bat==5 && count==(step<7?1:2));
     assert(live==(step!=5 && step!=6));
 }
 static void usb_update(pad_t p,const motion_t *m,int64_t now,const uint32_t *early){
+    if(turbo){
+        // USB must change between RF samples, without dropping held Cross.
+        bool pressed=(step<216 && ((step-1)/50)%2==0) || (step>=236 && step<286);
+        ds4_t report=ds4_encode(p,0);
+        assert(report.r2==(pressed?255:0) && report.buttons==(pressed?8:0));
+        assert((report.face_hat&32)==(step<=336?32:0));
+        if(pressed && !down) taps++;
+        down=pressed;
+        return;
+    }
     if(idle_run){
         if(step==1+2*HALF_HOUR) {assert(!memcmp(&p,&NEUTRAL,sizeof(p)));neutral++;}
         else assert(p.ry==123 && p.buttons==(step==1+HALF_HOUR));
@@ -97,6 +131,13 @@ int main(void){
     session(true,true,true);
     assert(stopped==1 && mounts==1 && early_seen==3 && full==2 && neutral==3 && GET(MAPPED)==2);
     puts("PASS early controls gated by full input, last motion preserved, abandoned prefixes time out, neutral, resumed input and BOOT");
+    step=mounts=stopped=0;
+    memset(trace,0,sizeof(trace));
+    turbo=true;
+    session(true,true,true);
+    assert(taps==4 && !down && GET(MAPPED)==12 && stopped==1);
+    turbo=false;
+    puts("PASS session R1 Turbo to DS4 trigger, held Cross, physical release, stale link and BOOT");
     pad_t p=NEUTRAL;
     assert(!pad_active(p));
     p.rx=138;assert(!pad_active(p));

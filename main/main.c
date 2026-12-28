@@ -83,6 +83,7 @@ static void session(bool usb,bool rf,bool automatic) {
     motion_t motion={0};
     gyro_t gyro={0};
     idle_t idle={0};
+    r1_repeat_t repeat={0};
     bool released=false, pause=true, prev_live=false, dirty_out=true;
     uint32_t controls_at=0;
     bool early=false;
@@ -182,8 +183,14 @@ static void session(bool usb,bool rf,bool automatic) {
             if (pad.rx!=rx) { pad.rx=rx; dirty_out=true; }
         }
         if (mounted || (usb && (!rf || (live && GET(LED_READY))))) {
-            if (dirty_out) {
-                out=transform(pad,&profile,motion.yaw);
+            // Run on the USB retry tick too. Turbo edges do not count as
+            // wireless reports or physical activity.
+            bool was_up=repeat.up;
+            bool up=r1_step(&repeat,profile.r1_hz,pad,now,fresh);
+            if (dirty_out || up!=was_up) {
+                pad_t source=pad;
+                if (up) source.buttons&=~R1_MASK;
+                out=transform(source,&profile,motion.yaw);
                 settings_sample(live,battery,gyro.zero!=0,pad,out,motion.yaw,GET(MAPPED));
                 dirty_out=false;
             }

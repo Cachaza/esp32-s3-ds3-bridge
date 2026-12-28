@@ -101,6 +101,7 @@ void settings_delivery(const uint8_t *buf,size_t n) {
 void settings_read(uint8_t *buf) {
     portENTER_CRITICAL(&mux);
     memcpy(buf,status,sizeof(status));
+    buf[31]=1; // D4 capability bit 0: D3 byte 30 accepts R1 repeat rates.
     buf[29]=GET(COMPLETE_ONLY)?NORMAL:BETA;
     buf[30]=!storage?2:buf[29]!=saved_mode;
     buf[4]=!storage?2:dirty?1:invalid?3:0;

@@ -95,9 +95,25 @@ int main(void) {
     ready=true; // full transfer failed, newer prefix must not suppress retry
     usb_update(NEUTRAL,&z,clock_us,&first); assert(!ready); complete();
     assert(completed_id==517);
+    // Turbo transitions share a wireless sample ID. Verify that the
+    // endpoint cache forwards each edge once, even after a busy tick.
+    assert(calls==522);
+    int before=calls;
+    pad_t r1=held;
+    r1.buttons|=1u<<5;
+    usb_update(r1,&m,clock_us,NULL); assert(calls==before+1 && packet[6]==2);
+    usb_update(held,&m,clock_us,NULL); assert(calls==before+1); // busy
+    complete();
+    usb_update(held,&m,clock_us,NULL); assert(calls==before+2 && packet[6]==0);
+    complete();
+    usb_update(held,&m,clock_us,NULL); assert(calls==before+2);
+    usb_update(r1,&m,clock_us,NULL); assert(calls==before+3 && packet[6]==2);
+    complete();
+    assert(completed_id==517 && (packet[5]&32));
+    puts("PASS USB R1 edges between wireless reports, busy retry and duplicate suppression");
     SET(MAPPED,0);
     usb_update(held,&m,clock_us,NULL); complete(); usb_update(held,&m,clock_us,NULL);
-    assert(calls==524);
+    assert(calls==before+5);
     puts("PASS simulated TinyUSB busy, rejected and failed transfers, completion, timestamp wrap, 513 identical fresh reports, repeated ticks, neutral retry and synthetic inputs");
 }
 EOF
