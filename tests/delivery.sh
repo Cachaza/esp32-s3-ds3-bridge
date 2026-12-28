@@ -1,0 +1,70 @@
+#!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Exercise settings.c against an in-memory NVS namespace, including a legacy
+# D3 record with no delivery key. No USB or serial devices are opened.
+set -eu
+d=.local
+cat > "$d/delivery.c" <<'C'
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "settings.h"
+#include "trace.h"
+#include "delivery.h"
+uint32_t trace[TRACE_COUNT];
+typedef int nvs_handle_t,esp_err_t;
+enum {ESP_OK=0,ESP_ERR_NVS_NOT_FOUND,ESP_ERR_NVS_INVALID_LENGTH,ESP_ERR_NVS_TYPE_MISMATCH,NVS_READONLY,NVS_READWRITE};
+#define portMUX_TYPE int
+#define portMUX_INITIALIZER_UNLOCKED 0
+#define portENTER_CRITICAL(m) ((void)(m))
+#define portEXIT_CRITICAL(m) ((void)(m))
+#define ESP_LOGE(...)
+#define ESP_LOGW(...)
+static profile_t stored;
+static uint8_t persisted;
+static int profile_writes, mode_writes, commits;
+static int nvs_flash_init(void){return ESP_OK;}
+static int nvs_open(const char *ns,int mode,nvs_handle_t *h){assert(!strcmp(ns,"ds3studio"));*h=mode;return 0;}
+static int nvs_get_blob(int h,const char *key,void *p,size_t *n){
+    assert(!strcmp(key,"profile1") && *n==32);memcpy(p,&stored,32);return 0;
+}
+static int nvs_get_u8(int h,const char *key,uint8_t *v){
+    assert(!strcmp(key,"delivery"));*v=persisted;return persisted?0:ESP_ERR_NVS_NOT_FOUND;
+}
+static int nvs_set_blob(int h,const char *key,const void *p,size_t n){profile_writes++;return 0;}
+static int nvs_set_u8(int h,const char *key,uint8_t v){
+    assert(h==NVS_READWRITE && !strcmp(key,"delivery"));mode_writes++;persisted=v;return 0;
+}
+static void nvs_close(int h){}
+static int nvs_commit(int h){commits++;return 0;}
+C
+sed -n '/^static portMUX_TYPE/,$p' main/settings.c >> "$d/delivery.c"
+cat >> "$d/delivery.c" <<'C'
+int main(void){
+    stored=DEFAULT_PROFILE;
+    stored.dead[1]=7;
+    uint8_t status[32],msg[60]={1,BETA};
+    settings_load();
+    settings_read(status);
+    assert(status[29]==NORMAL && status[30]==0 && GET(COMPLETE_ONLY));
+    settings_delivery(msg,32);
+    settings_read(status);
+    assert(status[29]==BETA && status[30]==1 && !GET(COMPLETE_ONLY));
+    assert(!mode_writes && !profile_writes);
+    settings_commit();
+    assert(mode_writes==1 && commits==1 && persisted==BETA && !profile_writes);
+    settings_load(); settings_read(status);
+    assert(status[29]==BETA && status[30]==0);
+    msg[1]=NORMAL;msg[59]=1;
+    settings_delivery(msg,60);
+    assert(!GET(COMPLETE_ONLY));
+    msg[59]=0;settings_delivery(msg,60);
+    settings_commit();settings_load();
+    profile_t now=settings_current();
+    assert(GET(COMPLETE_ONLY) && !memcmp(&now,&stored,32));
+    assert(mode_writes==2 && !profile_writes && commits==2 && !settings_version());
+    puts("PASS legacy settings, live mode switch, padded writes, disconnect persistence and profile isolation");
+}
+C
+cc -std=c11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover -Imain -Ilink "$d/delivery.c" -o "$d/delivery"
+"$d/delivery"

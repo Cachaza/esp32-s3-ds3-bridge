@@ -7,6 +7,8 @@
 #include "feedback.h"
 #include "trace.h"
 #include "controls.h"
+#include "delivery.h"
+#include "binding.h"
 #include "timing.h"
 radio_time_t pending_radio;
 uint32_t trace[TRACE_COUNT];
@@ -102,6 +104,9 @@ static void test_controls(void) {
         (void)bt_host_receive(&h,2,b,sizeof(b));
         b[j]=saved;
     }
+    SET(COMPLETE_ONLY,1);
+    assert(bt_host_receive(&h,2,b,sizeof(b)));
+    SET(COMPLETE_ONLY,0);
     assert(!prefixes);
     assert(bt_host_receive(&h,2,b,sizeof(b)));
     assert(prefixes==1 && h.used==27 && GET(INPUTS)==0);
@@ -110,6 +115,14 @@ static void test_controls(void) {
 }
 
 int main(void) {
+    uint8_t mode[60]={1,NORMAL};
+    assert(valid_delivery(mode,32) && valid_delivery(mode,60));
+    mode[1]=BETA; assert(valid_delivery(mode,32));
+    mode[59]=1; assert(!valid_delivery(mode,60));
+    mode[1]=3; assert(!valid_delivery(mode,32) && !valid_delivery(mode,2));
+    binding_t bnd={.tag="DS3BIND1",.peer={1},.scale={510,510,510,115,115,115},.crc=7};
+    assert(valid_binding(&bnd,7) && !valid_binding(&bnd,6));
+    bnd.scale[3]=0; assert(!valid_binding(&bnd,7));
     test_controls();
     test_signaling_capacity();
     test_input_cache();

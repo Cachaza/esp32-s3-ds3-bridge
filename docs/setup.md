@@ -1,5 +1,9 @@
 # Build, pair and restore
 
+For the easiest setup, use [Studio’s beta installer](https://github.com/Cachaza/s3-studio/blob/main/docs/setup.md). It checks GitHub for firmware, then lets you confirm the devices before flashing. The instructions below cover the manual alternative.
+
+## Manual setup
+
 Use an ESP32-S3 with native USB data, GPIO0 BOOT and a compatible flash layout. The tested board has 16 MiB of flash. The default build now targets 2 MiB of flash, DIO at 80 MHz, with a 1 MiB factory application partition ending at 0x110000. PSRAM is disabled. A physical 2 MiB board still needs testing. For an existing checkout, review any generated sdkconfig overrides before rebuilding. The USB-to-UART port cannot present the gamepad. Use a data cable for the DS3 during setup.
 
 Start from an activated ESP-IDF 6.1.1 shell with Git and Python 3.12. Commands below use a POSIX shell. Set DS3_PORT to the actual native Serial/JTAG port. Check the board identity, capacity and partition layout and back up the board before writing. The full IDF flash command below replaces the bootloader, partition table and application. Use a dedicated test board.
@@ -37,6 +41,38 @@ idf.py -p "$DS3_PORT" flash
 Pairing replaces the controller’s saved host. The helper first saves the original six bytes under .local, then reads back F5 to verify the change. Preserve .local privately for restoration. The controller address and calibration are compiled into the image. Repeat identification and rebuild before switching controllers. The USB setup helper has been tested on macOS only. All setup and diagnostic logs containing controller addresses should stay private.
 
 Unplug the DS3, lay it flat and press PS. Leave it still for about three seconds for gyro zeroing. The receiver waits for a successful controller handshake following the LED command and a subsequent valid input before attaching USB. BOOT only toggles listening and maintenance. It does not create an empty player slot. An LED rejection causes a retry. The board cannot directly observe the physical LED. Launch the game once connected. Hold PS until the LEDs go out to finish. BOOT deliberately pauses the whole bridge. Tap BOOT again or cycle board power to resume. To undo pairing, reconnect the DS3 by USB and run `.venv/bin/python tools/pair.py restore` from the same directory.
+
+## Studio installer build
+
+**Idle disconnect.** After 30 minutes without input, the receiver releases the controls, requests a Bluetooth disconnect and returns to listening for PS. This matches the longest [PS3 controller auto-off setting](https://manuals.playstation.net/document/en/ps3/current/settings/powersave.html). The timer runs on the S3 with Studio closed. BOOT still pauses listening.
+
+Held buttons, D-pad directions, trigger pressure and stick deflection keep the connection alive. The timer tolerates 10 raw counts of stick drift, about twice the resting offset on the test pad. It also counts changes in tilt or acceleration of about ⅛ g per axis and calibrated yaw of at least 10°/s. These are estimated activity thresholds only. They leave the game profile and USB inputs unchanged. A drifting pad outside these limits can keep the session awake.
+
+The host test simulates the timeout and automatic re-arm. To verify power saving on hardware, leave the wireless pad still after a final button press. Confirm that the USB gamepad disappears, the pad’s LEDs go out and stay off, then press PS once and check that input returns without BOOT. A USB disconnect alone does not confirm that the pad powered down.
+
+### Publish a compatible release
+
+In an activated ESP-IDF 6.1.1 shell, commit the firmware changes and run the following from the repository root. Replace the example version with the new release tag.
+
+```sh
+tag=v0.2.0
+bash tools/release.sh "$tag"
+git tag "$tag" HEAD
+git push origin "refs/tags/$tag"
+gh release create "$tag" --verify-tag --draft --generate-notes build-releases/"$tag"/*
+```
+
+Review the draft and publish it as a regular release. You can also attach those files through the GitHub website. The script exports a clean copy of HEAD and runs the host tests. Publish only its five files. Never upload manual builds, bindings or flash backups.
+
+Studio looks at the most recent page of public releases and picks the highest compatible numeric tag, starting at v0.2.0. It expects `bootloader.bin`, `partition-table.bin` and `ds3bridge-studio-v1.bin` with GitHub SHA-256 digests. The tag must match the ESP-IDF app version. A tag alone, a draft, a prerelease or a controller-lab build will not update Studio. Keep published files unchanged so interrupted installations can resume. A new flash layout or binding format needs a new installer contract and matching Studio support.
+
+### Binding and recovery
+
+Studio writes a 32-byte binding into the final 4 KiB sector of the 1 MiB factory partition at 0x10f000. The app must fit within 0xff000 bytes. The record contains the eight bytes DS3BIND1, six controller address bytes, gyro trim, a zero byte, six little-endian 16-bit calibration values and an IEEE CRC-32 over the first 28 bytes. Missing or invalid data leaves the board in serial mode without starting the radio. After installation, the serial command `I` returns the loaded checksum and Bluetooth host address. Keep this output private.
+
+Studio updates preserve the bootloader, partition table and NVS. A new delivery key defaults to complete reports. Beta enables early delivery of buttons, sticks and triggers. Change the mode while connected, then turn the pad off before removing receiver power to persist it. The game profile is separate.
+
+To restore a Studio pairing backup, plug in the matching DS3 and run `.venv/bin/python tools/pair.py restore "/absolute/path/to/peer-host.host"` with the original filename. Without a path, restore still uses the manual backup in `.local`.
 
 ## Diagnostics
 

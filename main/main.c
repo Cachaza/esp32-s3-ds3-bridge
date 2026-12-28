@@ -10,6 +10,7 @@
 #include "pad.h"
 #include "controls.h"
 #include "motion.h"
+#include "idle.h"
 #include "trace.h"
 #include "settings.h"
 
@@ -29,6 +30,10 @@ static uint8_t addr[6];
 static int command(bool listening) {
     int c=getchar();
     if (c==EOF) clearerr(stdin);
+#ifdef STUDIO_BINDING
+    if (c=='I') printf("DS3 studio=1 binding=%08lx host=%02x:%02x:%02x:%02x:%02x:%02x\n",
+                       (unsigned long)studio_binding.crc,addr[0],addr[1],addr[2],addr[3],addr[4],addr[5]);
+#endif
     if (c=='?') printf("DS3 %02x:%02x:%02x:%02x:%02x:%02x\n",addr[0],addr[1],addr[2],addr[3],addr[4],addr[5]);
     if (c=='S') printf("DS3 mode=%s reset=%d scans=%lu temp10=%ld\n",
                        listening ? "listening" : "maintenance",esp_reset_reason(),
@@ -77,6 +82,7 @@ static void session(bool usb,bool rf,bool automatic) {
     profile_t profile=settings_current();
     motion_t motion={0};
     gyro_t gyro={0};
+    idle_t idle={0};
     bool released=false, pause=true, prev_live=false, dirty_out=true;
     uint32_t controls_at=0;
     bool early=false;
@@ -113,9 +119,12 @@ static void session(bool usb,bool rf,bool automatic) {
                     if (r[0]==CONTROL_TAG) {
                         // Only an established live session can use controls
                         // early. Keep the last complete motion and battery.
-                        if (mounted && prev_live && now-fresh<=NEUTRAL_US) {
+                        if (!GET(COMPLETE_ONLY) && mounted && prev_live && now-fresh<=NEUTRAL_US) {
                             controls_at=unpack_controls(r);
-                            if (map_ds3(&pad,r,sizeof(r))) early=dirty_out=true;
+                            if (map_ds3(&pad,r,sizeof(r))) {
+                                early=dirty_out=true;
+                                if (pad_active(pad)) idle.last_input=now;
+                            }
                         }
                         continue;
                     }
@@ -125,6 +134,7 @@ static void session(bool usb,bool rf,bool automatic) {
                     fresh=now;
                     battery=r[30];
                     motion=motion_decode(&gyro,r);
+                    idle_report(&idle,now,pad,&motion);
                     for (int i=0;i<4;i++) SET(MOTION_X+i,motion.raw[i]);
                     COUNT(MAPPED);
                     dirty_out=true;
@@ -152,6 +162,13 @@ static void session(bool usb,bool rf,bool automatic) {
             // Keep Serial/JTAG while waiting. A powered-off controller must
             // not occupy player one in a game or block the setup tool.
             if (automatic && fresh && (!connected || now-fresh>=LINK_LOSS_US)) {
+                pause=false;
+                break;
+            }
+            // Decide only on fresh complete input, after draining the queue.
+            // Use the ordinary neutral, motor-stop and Bluetooth detach path,
+            // then listen for PS again instead of pausing like BOOT.
+            if (automatic && mounted && live && fresh==now && now-idle.last_input>=IDLE_TIMEOUT_US) {
                 pause=false;
                 break;
             }
@@ -195,6 +212,16 @@ void app_main(void) {
     ESP_ERROR_CHECK(classic_spp_get_address(addr));
     gpio_set_direction(GPIO_NUM_0,GPIO_MODE_INPUT);
     gpio_set_pull_mode(GPIO_NUM_0,GPIO_PULLUP_ONLY);
+#ifdef STUDIO_BINDING
+    if (!load_binding()) {
+        // Fail closed, even on BOOT or diagnostic commands. Keep Serial/JTAG.
+        for (;;) {
+            if (getchar()=='S') printf("DS3 mode=unbound\n");
+            else clearerr(stdin);
+            vTaskDelay(1);
+        }
+    }
+#endif
     settings_load();
     esp_reset_reason_t reason=esp_reset_reason();
     bool automatic=reason==ESP_RST_POWERON || reason==ESP_RST_EXT || reason==ESP_RST_USB ||

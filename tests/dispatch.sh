@@ -24,7 +24,8 @@ int main(void) {
     struct work w={.h=&h,.open=true,.size=27,.data=p,.llid=2};
     assert(!early_input(&w));
     SET(LED_READY,1);
-    assert(early_input(&w));
+    SET(COMPLETE_ONLY,1); assert(!early_input(&w));
+    SET(COMPLETE_ONLY,0); assert(early_input(&w));
     for(unsigned i=0;i<7;i++){
         uint8_t old=p[i];
         p[i]=0xff;

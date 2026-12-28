@@ -2,7 +2,7 @@
 
 **Bring your PS3 controller back into the game.** One ESP32-S3 gives your DualShock 3 a wireless USB receiver with automatic reconnect, analog triggers and rumble on Mac.
 
-[**Build your receiver**](docs/setup.md) · [**Get S3 Studio**](https://github.com/Cachaza/s3-studio/releases/tag/v0.1.0) · [Compatibility](#compatibility) · [How the radio works](#how-the-radio-works)
+[**Build your receiver**](docs/setup.md) · [**Get S3 Studio**](https://github.com/Cachaza/s3-studio/releases/latest) · [Compatibility](#compatibility) · [How the radio works](#how-the-radio-works)
 
 I wanted to play games on my Apple Silicon Mac with the PS3 controller I already owned. Now I press **PS** on my DualShock 3 and macOS sees a USB DualShock 4. When I turn the controller off, the player slot opens up again.
 
@@ -12,9 +12,9 @@ The DualShock 3 uses Bluetooth Classic. The ESP32-S3 officially supports only Bl
 
 ## Get connected
 
-You need a DualShock 3, an ESP32-S3 with a native USB data port and a USB data cable for each. You’ll build the [v0.1.0 firmware](https://github.com/Cachaza/esp32-s3-ds3-bridge/releases/tag/v0.1.0) from source with ESP-IDF.
+You need a DualShock 3, an ESP32-S3 with a native USB data port and a USB data cable for each. Download [S3 Studio](https://github.com/Cachaza/s3-studio/releases/latest) for macOS, Windows or Linux. The new USB installer is in beta. You can also [build from source](docs/setup.md).
 
-1. **Build and pair once.** Follow the [setup guide](docs/setup.md) to back up the board, read your pad’s calibration and flash the firmware. Pairing changes the host saved on the pad. The helper backs up the old one so you can restore it later.
+1. **Install and pair once.** Plug in one fully erased S3 or existing DS3 receiver and your wired controller. In Studio, open [Receiver setup](https://github.com/Cachaza/s3-studio/blob/main/docs/setup.md), check the firmware version and choose **Check devices**. Confirm the board and controller, then choose **Install and pair**. Studio backs up the board and the pad’s previous host before replacing each.
 2. **Unplug the pad and press PS.** Leave it still for about three seconds for motion calibration. Launch your game when the controller connects.
 3. **Hold PS to power off.** When the lights go out, the gamepad disappears from the Mac and frees up the player slot. Next time, just press PS.
 
@@ -97,9 +97,15 @@ For a port, start with [`pad_t`](main/pad.h). It carries buttons, sticks and tri
 
 ## Hardware and radio notes
 
-The v0.1.0 app image was 278,944 bytes. The target is 2 MiB of flash with PSRAM disabled. I tested a 16 MiB board. A physical 2 MiB board remains untested.
+The v0.2.0 app image is 280,320 bytes. The target is 2 MiB of flash with PSRAM disabled. I tested a 16 MiB board. A physical 2 MiB board remains untested.
 
 This prototype uses Sony’s USB IDs (054c:09cc) for driver matching. It has no USB ID allocation or RF certification. The wireless link has no authentication or encryption and can answer a connection request before checking the controller address. [Technical limitations](RESEARCH.md#bench-limits)
+
+## Firmware updates
+
+Open **Receiver setup** to check GitHub for [compatible firmware](docs/setup.md#studio-installer-build). Nothing flashes until you confirm. The receiver disconnects after 30 minutes without input and listens for PS again. Actual controller power-off and the new installer still need hardware testing.
+
+You can also switch input timing while playing. Normal waits for both packets. Beta uses the early delivery measured above in v0.1.0. A fresh install defaults to Normal.
 
 ## Contributing
 

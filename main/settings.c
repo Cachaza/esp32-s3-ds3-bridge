@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include <string.h>
 #include "settings.h"
+#include "trace.h"
+#include "delivery.h"
 #include "freertos/FreeRTOS.h"
 #include "nvs_flash.h"
 #include "nvs.h"
@@ -10,12 +12,13 @@ static portMUX_TYPE mux=portMUX_INITIALIZER_UNLOCKED;
 static profile_t active,saved;
 static uint32_t version;
 static bool storage,dirty,invalid;
-static uint8_t status[32];
+static uint8_t status[32], saved_mode=NORMAL;
 
 // Only open the bridge namespace. Never erase/reformat an existing partition
 // on initialization failure. Perform flash I/O outside the radio session.
 void settings_load(void) {
     active=DEFAULT_PROFILE;
+    SET(COMPLETE_ONLY,1);
     esp_err_t err=nvs_flash_init();
     nvs_handle_t h;
     if (err==ESP_OK) {
@@ -24,6 +27,11 @@ void settings_load(void) {
             profile_t p;
             size_t n=sizeof(p);
             err=nvs_get_blob(h,"profile1",&p,&n);
+            uint8_t mode;
+            if (nvs_get_u8(h,"delivery",&mode)==ESP_OK && mode==BETA) {
+                saved_mode=BETA;
+                SET(COMPLETE_ONLY,0);
+            }
             nvs_close(h);
             if (err==ESP_OK) {
                 if (n==sizeof(p) && valid_profile(&p)) active=p;
@@ -39,11 +47,13 @@ void settings_load(void) {
 }
 
 void settings_commit(void) {
-    if (!storage || !dirty) return;
+    uint8_t mode=GET(COMPLETE_ONLY)?NORMAL:BETA;
+    if (!storage || (!dirty && mode==saved_mode)) return;
     nvs_handle_t h;
     esp_err_t err=nvs_open("ds3studio",NVS_READWRITE,&h);
     if (err==ESP_OK) {
-        err=nvs_set_blob(h,"profile1",&active,sizeof(active));
+        if (dirty) err=nvs_set_blob(h,"profile1",&active,sizeof(active));
+        if (err==ESP_OK && mode!=saved_mode) err=nvs_set_u8(h,"delivery",mode);
         if (err==ESP_OK) err=nvs_commit(h);
         nvs_close(h);
     }
@@ -85,9 +95,14 @@ void settings_sample(bool live,uint8_t battery,bool calibrated,pad_t raw,pad_t o
     memcpy(status,b,sizeof(b));
     portEXIT_CRITICAL(&mux);
 }
+void settings_delivery(const uint8_t *buf,size_t n) {
+    if (valid_delivery(buf,n)) SET(COMPLETE_ONLY,buf[1]==NORMAL);
+}
 void settings_read(uint8_t *buf) {
     portENTER_CRITICAL(&mux);
     memcpy(buf,status,sizeof(status));
+    buf[29]=GET(COMPLETE_ONLY)?NORMAL:BETA;
+    buf[30]=!storage?2:buf[29]!=saved_mode;
     buf[4]=!storage?2:dirty?1:invalid?3:0;
     portEXIT_CRITICAL(&mux);
 }

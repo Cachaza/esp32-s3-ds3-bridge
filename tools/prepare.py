@@ -27,7 +27,7 @@ patch('bt_br/include/bt_br/bt_host.h','uint16_t peer[2];','uint16_t peer[2];\n\t
 # upstream receive buffer for signaling, including variable-length echoes.
 patch('bt_br/include/bt_br/bt_host.h','#define BT_HOST_QUEUE 80','#define BT_HOST_QUEUE 36')
 link='src/spp_link.c'
-patch(link,'#include "spp_link.h"','#include "spp_link.h"\n#include "trace.h"\n#include "peer.h"')
+patch(link,'#include "spp_link.h"','#include "spp_link.h"\n#include "trace.h"\n#include "binding.h"')
 patch(link,'const bool last =','SET(LMP_LAST,w->data[0] >> 1);\n\t\tconst bool last =')
 patch(link,'/* No FEC.', 'COUNT(LMP_SETUP);\n\t\t\t/* No FEC.')
 # Trim dead SPP/RFCOMM TX ring buffer (hid_host.c bt_host_send_room() is 0),
@@ -55,8 +55,12 @@ patch(link,'\t\tconst size_t len = page ? bt_id_packet(fhs.lap, bits)\n\t\t\t: b
 patch(link,'const int sample = find_id(words, RADIO_SCAN_SAMPLES','COUNT(SCANS);\n\t\tconst int sample = find_id(words, RADIO_SCAN_SAMPLES')
 patch(link,'const uint64_t target = t0 + sample','COUNT(IDS);\n\t\tconst uint64_t target = t0 + sample')
 patch(link,'rc = link_run(l, &s);\n\t*linked', '''COUNT(FHS_OK);
+#ifdef STUDIO_BINDING
+    const uint8_t *allowed = studio_binding.peer;
+#else
     static const uint8_t allowed[6] = DS3_PEER;
-    if (memcmp(s.peer, allowed, sizeof(allowed))) return 0;
+#endif
+    if (memcmp(s.peer, allowed, sizeof(s.peer))) return 0;
     COUNT(PEERS);
     rc = link_run(l, &s);
     *linked''')
@@ -74,7 +78,7 @@ patch(link,'last_seq = h.seqn;', '''last_seq = h.seqn;
 patch(link,'static void idle_work(void *arg)', '''static bool early_input(const struct work *w)
 {
     const struct bt_host *h=w->h;
-    if (w->master || w->detach || !w->open || !h->led_sent ||
+    if (GET(COMPLETE_ONLY) || w->master || w->detach || !w->open || !h->led_sent ||
         !h->led_confirmed || !GET(LED_READY) || w->size!=BT_HOST_MTU) return false;
     const uint8_t *p;
     if (w->llid==2) p=w->data;

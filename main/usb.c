@@ -40,6 +40,7 @@ static const uint8_t desc[]={
     0x85,0xd8, 0x09,9, 0x95,16, 0xb1,2,
     0x85,0xd7, 0x09,8, 0x95,60, 0xb1,2,
     0x85,0xd6, 0x09,7, 0x95,24, 0xb1,2,
+    0x85,0xd9, 0x09,10, 0x95,32, 0xb1,2,
     0x85,0xd3, 0x09,4, 0x95,32, 0xb1,2,
     0x85,0xd4, 0x09,5, 0x95,32, 0xb1,2,
     0x85,0xd2, 0x09,3, 0x95,40, 0xb1,2,
@@ -150,6 +151,7 @@ uint16_t tud_hid_get_report_cb(uint8_t itf,uint8_t id,hid_report_type_t type,uin
             memcpy(buf,&p,sizeof(p));
             return sizeof(p);
         }
+        if (id==0xd9 && size>=32) { settings_read(buf); buf[1]=buf[29]; memset(buf+2,0,30); return 32; }
         if (id==0xd4 && size>=32) { settings_read(buf); return 32; }
         const void *data=NULL;
         uint16_t n=0;
@@ -178,6 +180,7 @@ uint16_t tud_hid_get_report_cb(uint8_t itf,uint8_t id,hid_report_type_t type,uin
     return 0;
 }
 void tud_hid_set_report_cb(uint8_t itf,uint8_t id,hid_report_type_t type,const uint8_t *buf,uint16_t n) {
+    if (type==HID_REPORT_TYPE_FEATURE && id==0xd9) settings_delivery(buf,n);
     if (type==HID_REPORT_TYPE_FEATURE && id==0xd3) settings_set(buf,n);
     if (type!=HID_REPORT_TYPE_OUTPUT) return;
     COUNT(USB_OUT);

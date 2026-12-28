@@ -43,6 +43,19 @@ with tempfile.TemporaryDirectory() as work, \
         assert Path('.local/020000000001.host').read_bytes()==original
         pair.pair('restore')
         assert h.writes==2 and h.host==original
+        studio=Path(f'{h.peer.hex()}-{original.hex()}.host')
+        pair.pair('pair')
+        studio.write_bytes(original)
+        pair.pair('restore',studio)
+        assert h.writes==4 and h.host==original
+        for filename,contents in [(studio,b'bad'),(studio,b'123456'),(Path(f'020000000004-{original.hex()}.host'),original)]:
+            filename.write_bytes(contents)
+            try:
+                pair.pair('restore',filename)
+            except SystemExit as error:
+                assert 'backup' in str(error)
+            else:
+                raise AssertionError('Mismatched backup accepted')
         h.peer=bytes.fromhex('020000000004')
         try:
             pair.pair('pair')
@@ -50,7 +63,7 @@ with tempfile.TemporaryDirectory() as work, \
             assert 'identify' in str(error)
         else:
             raise AssertionError('Mismatched controller accepted')
-        assert h.writes==2
+        assert h.writes==4
     finally:
         os.chdir(cwd)
 print('PASS backup, verified pairing, repeat pairing, restore and peer mismatch')

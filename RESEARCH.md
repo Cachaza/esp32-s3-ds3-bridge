@@ -1,5 +1,11 @@
 # Basic Rate on the ESP32-S3
 
+## Who showed this was possible?
+
+[**h0m3us3r’s original demonstration**](https://www.reddit.com/r/esp32/comments/1wq37xz/got_raw_iq_streaming_out_of_an_esp32s3_at_80_mss/) used the S3’s own receiver to capture raw I/Q samples. Those are two numbers per sample that preserve both amplitude and phase. A separate FPGA and USB interface carried the stream to a computer for analysis. [ESPARGOS](https://espargos.net/espsdr/) credits h0m3us3r with the first public disclosure of this capability on the ESP32-S3 and describes its own independent work on the capture path.
+
+That demonstration and this firmware use the radio differently. The receiver here processes short bursts on the S3 itself and sends gamepad reports over USB. The code comes from [yu1745](https://github.com/yu1745/esp32s3-classic-bt), who adapted [Jonathan Muller’s NoModem driver](https://github.com/jonathanmuller/NoModem). The driver draws on [ESP-SDR](https://github.com/ESPARGOS/esp-sdr) through [esp-sdr-zephyr](https://github.com/cyber-murmel/esp-sdr-zephyr).
+
 ## Which hardware path?
 
 The S3 IDF target has SOC_BLE_SUPPORTED and no Classic controller. The

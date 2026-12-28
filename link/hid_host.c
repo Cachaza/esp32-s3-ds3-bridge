@@ -53,7 +53,7 @@ static void signal_reply(struct bt_host *h, unsigned op, unsigned id, const uint
 #include "trace.h"
 #include "timing.h"
 #include "controls.h"
-#include "peer.h"
+#include "binding.h"
 enum { CTRL=64, INTR=65, INPUT_SIZE=DS3_BYTES };
 static void ready(struct bt_host *h)
 {
@@ -126,9 +126,8 @@ static bool output(struct bt_host *h, uint16_t motors) {
     // Finite duration (estimated 32 x 10 ms) also stops a lost-link effect.
     uint8_t report[37]={0x52,1,[3]=32,[4]=motors&1,[5]=32,[6]=motors>>8,[11]=2};
     // Field 07 DS3. Payload offsets 5 and 6 after HIDP and report ID.
-#if DS3_TRIM
-    report[7]=0xff;
-    report[8]=DS3_TRIM;
+#ifdef DS3_TRIM
+    if (DS3_TRIM) { report[7]=0xff; report[8]=DS3_TRIM; }
 #endif
     static const uint8_t pattern[]={0xff,0x27,0x10,0,0x32};
     for (int i=0;i<4;i++) memcpy(report+12+5*i,pattern,sizeof(pattern));
@@ -187,7 +186,7 @@ void bt_host_grant(struct bt_host *h) {
 // radio has validated its CRC, sequence and flow control. Reserve room for
 // the complete report, which remains the only source of link freshness.
 static void controls_ready(struct bt_host *h, const uint8_t *p) {
-    if (!h->open || !h->led_confirmed || !GET(LED_READY) ||
+    if (GET(COMPLETE_ONLY) || !h->open || !h->led_confirmed || !GET(LED_READY) ||
         le(p+2)!=INTR || p[4]!=0xa1 || p[5]!=1 || p[6]==0xff ||
         !h->rx_data || !h->rx_space || h->rx_space(h->ctx)<2*INPUT_SIZE) return;
     uint8_t entry[INPUT_SIZE]={0};

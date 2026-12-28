@@ -8,7 +8,8 @@ def read(h, rid, size):
     if len(data)!=size: raise SystemExit(f'Short DS3 feature report {rid:#x}, got {len(data)}, need {size}. Check cable.')
     return data
 
-def pair(cmd):
+def pair(cmd,backup=None):
+    if backup is not None and cmd!='restore': raise SystemExit('Only restore accepts a backup path.')
     paths = {d['path'] for d in hid.enumerate(0x054c,0x0268) if d['bus_type']==1}
     if len(paths)!=1: raise SystemExit('Connect exactly one DS3 by USB.')
     h=hid.device()
@@ -38,7 +39,10 @@ def pair(cmd):
             with save.open('xb') as f: f.write(previous)
         elif previous not in (save.read_bytes(),host): raise SystemExit('Different pairing found. Preserve it first.')
     elif cmd=='restore':
+        if backup is not None: save=pathlib.Path(backup)
         host=save.read_bytes()
+        if backup is not None and save.name!=f'{peer.hex()}-{host.hex()}.host':
+            raise SystemExit('Studio backup does not match this controller or its contents.')
         if len(host)!=6: raise SystemExit('Invalid backup')
     else: raise SystemExit('Usage: pair.py show|identify|pair|restore')
     if previous!=host and h.send_feature_report(b'\xf5\x00'+host)!=8:
@@ -46,4 +50,8 @@ def pair(cmd):
     if read(h,0xf5,8)[2:]!=host: raise SystemExit('DS3 host verification failed')
     print('DS3 saved host verified',host.hex(':'))
 
-if __name__=='__main__': pair(sys.argv[1])
+if __name__=='__main__':
+    if not (len(sys.argv)==2 and sys.argv[1] in ('show','identify','pair','restore') or
+            len(sys.argv)==3 and sys.argv[1]=='restore'):
+        raise SystemExit('Usage: pair.py show|identify|pair|restore [Studio.host]')
+    pair(*sys.argv[1:])

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
 #include <stdint.h>
-#include "peer.h"
+#include "binding.h"
 
 #ifndef DS3_SCALE
 // Nominal 10-bit centers and 113 counts/g when factory data is unavailable.
@@ -45,7 +45,11 @@ static inline int16_t yaw_rate(gyro_t *g,int v) {
 }
 
 static inline motion_t motion_decode(gyro_t *g,const uint8_t r[49]) {
+#ifdef STUDIO_BINDING
+    const uint16_t *scale=studio_binding.scale;
+#else
     static const int scale[]=DS3_SCALE;
+#endif
     motion_t m={0};
     for (int i=0;i<4;i++) m.raw[i]=(r[41+2*i]<<8)|r[42+2*i];
     int axes=m.raw[0]|m.raw[1]|m.raw[2];

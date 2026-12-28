@@ -2,6 +2,7 @@
 #pragma once
 #include "profile.h"
 void settings_load(void);
+void settings_delivery(const uint8_t *buf,size_t n);
 void settings_commit(void);
 profile_t settings_current(void);
 uint32_t settings_version(void);

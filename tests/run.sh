@@ -4,6 +4,9 @@ cd "$(dirname "$0")/.."
 mkdir -p .local
 python3 tests/check_latency.py
 bash tests/dispatch.sh
+bash tests/delivery.sh
+cc -std=c11 -O1 -Wall -Werror -Ilink tests/binding.c -o .local/binding-test
+.local/binding-test
 bash tests/endpoint.sh
 bash tests/session.sh
 cc -std=c11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover -ffp-contract=off -Imain tests/profile.c -lm -o .local/profile-test
